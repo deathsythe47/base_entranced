@@ -5142,7 +5142,27 @@ void ClientSpawn(gentity_t *ent, qboolean forceUpdateInfo) {
 	// initialize animations and other things
 	client->ps.commandTime = level.time - 100;
 	ent->client->pers.cmd.serverTime = level.time;
-	ClientThink( ent-g_entities, NULL );
+	{
+		// the think drops a command stamped before the spawn (on connect, after a map_restart, in a lag spike),
+		// leaving the first snapshot unsimulated: gravity and viewheight 0, in the air. run one with no input after it
+		usercmd_t cmd;
+		qboolean stale = qfalse;
+
+		if ( ent - g_entities < MAX_CLIENTS && !( ent->r.svFlags & SVF_BOT ) && !g_synchronousClients.integer &&
+			client->sess.spectatorState != SPECTATOR_FOLLOW ) {
+			trap_GetUsercmd( ent - g_entities, &cmd );
+			stale = cmd.serverTime <= client->ps.commandTime;
+		}
+		ClientThink( ent-g_entities, NULL );
+		if ( stale ) {
+			cmd.serverTime = level.time;
+			cmd.forwardmove = cmd.rightmove = cmd.upmove = 0;
+			cmd.buttons = 0;
+			cmd.generic_cmd = 0;
+			cmd.weapon = client->ps.weapon;
+			ClientThink( ent-g_entities, &cmd );
+		}
+	}
 
 	// positively link the client, even if the command times are weird
 	if ( ent->client->sess.sessionTeam != TEAM_SPECTATOR ) {
