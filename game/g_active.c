@@ -365,6 +365,148 @@ void G_TimeShiftClient(gentity_t *ent, int time, qboolean timeshiftAnims) {
 	}
 }
 
+// remember what this frame's snapshot says about a player; once per frame, from ClientEndFrame
+void G_StoreSent(gentity_t *ent) {
+	const int num = ent - g_entities;
+	clientSent_t *sent;
+
+	if (num < 0 || num >= MAX_CLIENTS || !ent->client)
+		return;
+
+	sent = &level.unlaggedSent[num][level.unlaggedSentHead[num]];
+	if (sent->time != level.time) {
+		level.unlaggedSentHead[num] = (level.unlaggedSentHead[num] + 1) % MAX_UNLAGGED_SENT;
+		sent = &level.unlaggedSent[num][level.unlaggedSentHead[num]];
+	}
+
+	sent->time = level.time;
+	sent->pos = ent->s.pos;
+	VectorCopy(ent->r.mins, sent->mins);
+	VectorCopy(ent->r.maxs, sent->maxs);
+	sent->torsoAnim = ent->client->ps.torsoAnim;
+	sent->torsoTimer = ent->client->ps.torsoTimer;
+	sent->legsAnim = ent->client->ps.legsAnim;
+	sent->legsTimer = ent->client->ps.legsTimer;
+	sent->realAngle = ent->s.apos.trBase[YAW];
+	sent->teleportBit = ent->client->ps.eFlags & EF_TELEPORT_BIT;
+}
+
+#define SENT_MAX_GAP	200 // ms between stored frames; more means the player was away
+
+/* the two stored frames a client at "time" drew a player from: a is the newest at or before it, b the one after
+(NULL when he had nothing newer, or the player teleported in between) */
+static qboolean G_SentFrames(int clientNum, int time, clientSent_t **a, clientSent_t **b) {
+	int i, idx = level.unlaggedSentHead[clientNum];
+	clientSent_t *newer = NULL;
+
+	for (i = 0; i < MAX_UNLAGGED_SENT; i++) {
+		clientSent_t *sent = &level.unlaggedSent[clientNum][idx];
+
+		if (!sent->time || (newer && sent->time >= newer->time))
+			break; // unused, or wrapped
+		if (newer && newer->time - sent->time > SENT_MAX_GAP)
+			break; // he was not in the world in between (spectating, not yet spawned)
+		if (sent->time <= time) {
+			*a = sent;
+			*b = (newer && newer->teleportBit == sent->teleportBit) ? newer : NULL;
+			return qtrue;
+		}
+		newer = sent;
+		idx = (idx + MAX_UNLAGGED_SENT - 1) % MAX_UNLAGGED_SENT;
+	}
+
+	if (!newer)
+		return qfalse;
+
+	// older than everything stored: the oldest frame as it was sent
+	*a = newer;
+	*b = NULL;
+	return qtrue;
+}
+
+// the same blend of two snapshots a cgame draws: both frames at their own time, or the lone one carried to "time"
+static void G_SentBlend(const clientSent_t *a, const clientSent_t *b, int time, vec3_t origin) {
+	if (b) {
+		vec3_t from, to;
+		float frac = (float)(time - a->time) / (float)(b->time - a->time);
+
+		BG_EvaluateTrajectory(&a->pos, a->time, from);
+		BG_EvaluateTrajectory(&b->pos, b->time, to);
+		VectorSubtract(to, from, to);
+		VectorMA(from, frac, to, origin);
+	}
+	else {
+		BG_EvaluateTrajectory(&a->pos, time < a->time ? a->time : time, origin);
+	}
+}
+
+// where a client whose clock read "time" drew this player
+qboolean G_SentOrigin(int clientNum, int time, vec3_t origin) {
+	clientSent_t *a, *b;
+
+	if (clientNum < 0 || clientNum >= MAX_CLIENTS || !G_SentFrames(clientNum, time, &a, &b))
+		return qfalse;
+	G_SentBlend(a, b, time, origin);
+	return qtrue;
+}
+
+// g_unlaggedRewind: move a client to where the shooter's screen had him at the shooter's command time
+static void G_TimeShiftClientSent(gentity_t *ent, int time, qboolean timeshiftAnims) {
+	const int num = ent - g_entities;
+	const int now = trap_Milliseconds();
+	clientSent_t *a, *b;
+	vec3_t origin;
+
+	if (num < 0 || num >= MAX_CLIENTS || !G_SentFrames(num, time, &a, &b))
+		return;
+	G_SentBlend(a, b, time, origin);
+
+	if (level.unlagged[num].saved.time != now) {
+		VectorCopy(ent->r.mins, level.unlagged[num].saved.mins);
+		VectorCopy(ent->r.maxs, level.unlagged[num].saved.maxs);
+		VectorCopy(ent->r.currentOrigin, level.unlagged[num].saved.currentOrigin);
+		if (timeshiftAnims) {
+			level.unlagged[num].saved.torsoAnim = ent->client->ps.torsoAnim;
+			level.unlagged[num].saved.torsoTimer = ent->client->ps.torsoTimer;
+			level.unlagged[num].saved.legsAnim = ent->client->ps.legsAnim;
+			level.unlagged[num].saved.legsTimer = ent->client->ps.legsTimer;
+			level.unlagged[num].saved.realAngle = ent->s.apos.trBase[YAW];
+		}
+		level.unlagged[num].saved.time = now;
+	}
+
+	VectorCopy(origin, ent->r.currentOrigin);
+	if (b) {
+		float frac = (float)(time - a->time) / (float)(b->time - a->time);
+		int i;
+
+		for (i = 0; i < 3; i++) {
+			ent->r.mins[i] = a->mins[i] + frac * (b->mins[i] - a->mins[i]);
+			ent->r.maxs[i] = a->maxs[i] + frac * (b->maxs[i] - a->maxs[i]);
+		}
+		if (timeshiftAnims) {
+			ent->client->ps.torsoAnim = b->torsoAnim;
+			ent->client->ps.legsAnim = b->legsAnim;
+			TimeShiftAnimLerp(frac, a->torsoAnim, b->torsoAnim, a->torsoTimer, b->torsoTimer, &ent->client->ps.torsoTimer);
+			TimeShiftAnimLerp(frac, a->legsAnim, b->legsAnim, a->legsTimer, b->legsTimer, &ent->client->ps.legsTimer);
+			ent->s.apos.trBase[YAW] = LerpAngle(a->realAngle, b->realAngle, frac);
+		}
+	}
+	else {
+		VectorCopy(a->mins, ent->r.mins);
+		VectorCopy(a->maxs, ent->r.maxs);
+		if (timeshiftAnims) {
+			ent->client->ps.torsoAnim = a->torsoAnim;
+			ent->client->ps.torsoTimer = a->torsoTimer;
+			ent->client->ps.legsAnim = a->legsAnim;
+			ent->client->ps.legsTimer = a->legsTimer;
+			ent->s.apos.trBase[YAW] = a->realAngle;
+		}
+	}
+
+	trap_LinkEntity(ent);
+}
+
 /*
 =====================
 G_TimeShiftAllClients
@@ -390,6 +532,11 @@ void G_TimeShiftAllClients(int time, gentity_t *skip, qboolean timeshiftAnims) {
 	if (g_unlaggedDebug.integer)
 		PrintIngame(-1, "G_TimeShiftAllClients: time param %d, factor %f, offset %d, final time ", time, g_unlaggedFactor.value, g_unlaggedOffset.integer);
 #endif
+
+	/* g_unlaggedRewind: instead of a share of the shooter's lag, put each player where the snapshots the
+	shooter was drawing from had him at the shooter's command time */
+	const qboolean sentRewind = g_unlaggedRewind.integer != 0;
+	const int sentTime = sentRewind ? Com_Clampi(level.time - UNLAGGED_MAX_COMPENSATION, level.time + 200, skip->client->pers.cmd.serverTime) : 0;
 
 	int now = trap_Milliseconds();
 	if (time > now) {
@@ -434,7 +581,10 @@ void G_TimeShiftAllClients(int time, gentity_t *skip, qboolean timeshiftAnims) {
 	ent = &g_entities[0];
 	for (i = 0; i < MAX_CLIENTS; i++, ent++) {
 		if (ent->client && ent->inuse && ent->client->sess.sessionTeam < TEAM_SPECTATOR && ent != skip) {
-			G_TimeShiftClient(ent, time, timeshiftAnims);
+			if (sentRewind)
+				G_TimeShiftClientSent(ent, sentTime, timeshiftAnims);
+			else
+				G_TimeShiftClient(ent, time, timeshiftAnims);
 		}
 	}
 }
@@ -6185,6 +6335,7 @@ void ClientEndFrame( gentity_t *ent ) {
 
 	SendPendingPredictableEvents( &ent->client->ps );
 
+	G_StoreSent( ent );
 }
 
 

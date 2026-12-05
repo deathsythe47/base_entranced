@@ -1768,14 +1768,19 @@ void ForceTeamHeal( gentity_t *self )
 		radius *= 2;
 	}
 
+	// rewound targets are only moved in r.currentOrigin
+	const qboolean shifted = g_thTeUnlagged.integer && g_unlagged.integer && self->client->sess.unlagged;
+	if (shifted)
+		G_TimeShiftAllClients(G_UnlagTime(self), self, qfalse);
+
 	while (i < MAX_CLIENTS)
 	{
 		ent = &g_entities[i];
 
 		if (ent && ent->client && self != ent && OnSameTeam(self, ent) && ent->client->ps.stats[STAT_HEALTH] < ent->client->ps.stats[STAT_MAX_HEALTH] && ent->client->ps.stats[STAT_HEALTH] > 0 && ForcePowerUsableOn(self, ent, FP_TEAM_HEAL) &&
-			trap_InPVS(self->client->ps.origin, ent->client->ps.origin))
+			trap_InPVS(self->client->ps.origin, shifted ? ent->r.currentOrigin : ent->client->ps.origin))
 		{
-			VectorSubtract(self->client->ps.origin, ent->client->ps.origin, a);
+			VectorSubtract(self->client->ps.origin, shifted ? ent->r.currentOrigin : ent->client->ps.origin, a);
 
 			if (VectorLength(a) <= radius)
 			{
@@ -1786,6 +1791,9 @@ void ForceTeamHeal( gentity_t *self )
 
 		i++;
 	}
+
+	if (shifted)
+		G_UnTimeShiftAllClients(self, qfalse);
 
 	if (numpl < 1)
 	{
@@ -1882,6 +1890,10 @@ void ForceTeamForceReplenish( gentity_t *self )
 		radius *= 2;
 	}
 
+	const qboolean shifted = g_thTeUnlagged.integer && g_unlagged.integer && self->client->sess.unlagged;
+	if (shifted)
+		G_TimeShiftAllClients(G_UnlagTime(self), self, qfalse);
+
 	while (i < MAX_CLIENTS)
 	{
 		ent = &g_entities[i];
@@ -1889,9 +1901,9 @@ void ForceTeamForceReplenish( gentity_t *self )
 		if (ent && ent->client && self != ent && OnSameTeam(self, ent)
 			&& ent->client->ps.stats[STAT_HEALTH] > 0 /* *CHANGE 60* try to TE only living mates */
 			&& ent->client->ps.fd.forcePower < 100 && ForcePowerUsableOn(self, ent, FP_TEAM_FORCE) &&
-			trap_InPVS(self->client->ps.origin, ent->client->ps.origin))
+			trap_InPVS(self->client->ps.origin, shifted ? ent->r.currentOrigin : ent->client->ps.origin))
 		{
-			VectorSubtract(self->client->ps.origin, ent->client->ps.origin, a);
+			VectorSubtract(self->client->ps.origin, shifted ? ent->r.currentOrigin : ent->client->ps.origin, a);
 
 			if (VectorLength(a) <= radius)
 			{
@@ -1902,6 +1914,9 @@ void ForceTeamForceReplenish( gentity_t *self )
 
 		i++;
 	}
+
+	if (shifted)
+		G_UnTimeShiftAllClients(self, qfalse);
 
 	if (numpl < 1)
 	{

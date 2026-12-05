@@ -1054,6 +1054,8 @@ typedef enum {
 } genCmdType_t;
 
 void G_StoreTrail(gentity_t *ent);
+void G_StoreSent(gentity_t *ent);
+qboolean G_SentOrigin(int clientNum, int time, vec3_t origin);
 void G_ResetTrail(gentity_t *ent);
 void G_TimeShiftClient(gentity_t *ent, int time, qboolean timeshiftAnims);
 void G_TimeShiftAllClients(int time, gentity_t *skip, qboolean timeshiftAnims);
@@ -1069,6 +1071,17 @@ typedef struct { //Should this store their g2 anim? for proper g2 sync?
 	int		time, torsoAnim, torsoTimer, legsAnim, legsTimer;
 	float	realAngle; //Only the [YAW] is ever used for hit detection
 } clientTrail_t;
+
+// what one frame's snapshot says about a player, for g_unlaggedRewind
+typedef struct {
+	int				time; // level.time of the frame; 0 = unused
+	trajectory_t	pos;
+	vec3_t			mins, maxs;
+	int				torsoAnim, torsoTimer, legsAnim, legsTimer;
+	float			realAngle;
+	int				teleportBit;
+} clientSent_t;
+#define MAX_UNLAGGED_SENT	(256)
 
 // per-client carried tick deadlines
 enum { TICK_MEDIC, TICK_LAVA, TICK_HEAL, TICK_SUPPLY, TICK_SUPPLY_CMD, TICK_FORCE_SABERLOCK, TICK_CLIENT_SLOTS };
@@ -2068,6 +2081,8 @@ typedef struct {
 		clientTrail_t	saved; // used to restore after time shift
 	} unlagged[MAX_CLIENTS];
 	int		lastThinkRealTime[MAX_CLIENTS];
+	int				unlaggedSentHead[MAX_CLIENTS];
+	clientSent_t	unlaggedSent[MAX_CLIENTS][MAX_UNLAGGED_SENT];
 
 	qboolean	randomizedTeams; // teams were randomized; this will be cleared after 1 tick
 
@@ -3566,6 +3581,8 @@ extern vmCvar_t    g_forceDTechItems;
 // lightning/drain), MINUS the tier's force-cost changes -- grip still costs stock
 // 30/30/60 to activate at every level.
 extern vmCvar_t    g_gripRework;
+// 1 = team heal and team energize pick targets where the caster saw them (needs g_unlagged)
+extern vmCvar_t    g_thTeUnlagged;
 // 1 = trying to grip someone who is absorbing costs the gripper 30fp and gives the absorber a flat
 // 30fp, at most once every 3 seconds per gripper. 0 = stock (free, unlimited attempts).
 extern vmCvar_t    g_gripAbsorbFix;
@@ -3671,6 +3688,7 @@ extern vmCvar_t		g_techAmmoForAllWeapons;
 extern vmCvar_t		g_damageFixes;
 extern vmCvar_t		g_healWalkerWithAmmoCans;
 extern vmCvar_t    g_unlagged;
+extern vmCvar_t    g_unlaggedRewind;
 extern vmCvar_t		g_friendlyFreeze;
 extern vmCvar_t		d_debugRegen;
 extern vmCvar_t		d_debugRegenPrintIngameClient;

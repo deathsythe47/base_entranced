@@ -191,6 +191,7 @@ vmCvar_t    g_korriRancorGod;
 vmCvar_t    g_korriRancorBox;
 vmCvar_t    g_fixKorriReturns;
 vmCvar_t	g_gripRework;
+vmCvar_t	g_thTeUnlagged;
 vmCvar_t	g_gripAbsorbFix;
 vmCvar_t	g_forceDTechItems;
 vmCvar_t    g_antiHothCodesLiftLame;
@@ -290,6 +291,7 @@ vmCvar_t	g_techAmmoForAllWeapons;
 vmCvar_t	g_damageFixes;
 vmCvar_t	g_healWalkerWithAmmoCans;
 vmCvar_t	g_unlagged;
+vmCvar_t	g_unlaggedRewind;
 vmCvar_t	g_friendlyFreeze;
 vmCvar_t	d_debugRegen;
 vmCvar_t	d_debugRegenPrintIngameClient;
@@ -1262,6 +1264,7 @@ static cvarTable_t		gameCvarTable[] = {
 	{ &g_korriRancorBox, "g_korriRancorBox", "1", CVAR_ARCHIVE | CVAR_LATCH, 0, qtrue },
 	{ &g_fixKorriReturns, "g_fixKorriReturns", "1", CVAR_ARCHIVE | CVAR_LATCH, 0, qtrue },
 	{ &g_gripRework, "g_gripRework", "0", CVAR_ARCHIVE | CVAR_LATCH, 0, qtrue },
+	{ &g_thTeUnlagged, "g_thTeUnlagged", "1", CVAR_ARCHIVE, 0, qtrue },
 	{ &g_gripAbsorbFix, "g_gripAbsorbFix", "1", CVAR_ARCHIVE, 0, qtrue },
 	{ &g_forceDTechItems, "g_forceDTechItems", "5", CVAR_ARCHIVE, 0, qtrue },
 	{ &g_antiHothCodesLiftLame, "g_antiHothCodesLiftLame", "1", CVAR_ARCHIVE, 0, qtrue },
@@ -1635,6 +1638,7 @@ static cvarTable_t		gameCvarTable[] = {
 	{ &g_bouncePadDoubleJump, "g_bouncePadDoubleJump", "1", CVAR_ARCHIVE, 0, qtrue },
 
 	{ &g_unlagged, "g_unlagged", "0", CVAR_ARCHIVE | CVAR_LATCH, 0, qtrue },
+	{ &g_unlaggedRewind, "g_unlaggedRewind", "0", CVAR_ARCHIVE, 0, qtrue },
 #ifdef _DEBUG
 	{ &g_unlaggedMaxCompensation, "g_unlaggedMaxCompensation", "500", CVAR_ARCHIVE, 0, qtrue },
 	{ &g_unlaggedSkeletonTime, "g_unlaggedSkeletonTime", "0", CVAR_ARCHIVE, 0, qtrue },
