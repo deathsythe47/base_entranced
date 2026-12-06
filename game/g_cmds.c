@@ -11481,6 +11481,9 @@ void ClientCommand( int clientNum ) {
 		else if (!Q_stricmp(cmd, "emote"))
 			Cmd_Emote_f(ent);
 #ifdef NEWMOD_SUPPORT
+		else if ( !Q_stricmp( cmd, "multispec" ) ) {
+			return;	// not available now; clients send it from attack buttons, so no message
+		}
 		else if (!Q_stricmp(cmd, "vchat"))
 			Cmd_Vchat_f(ent);
 		else if (!Q_stricmp(cmd, "vchatdl"))
