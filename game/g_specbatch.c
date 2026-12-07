@@ -30,6 +30,7 @@
 #define SB_MAGIC			0xB5
 #define SB_VERSION			3
 #define SB_MAX_BYTES		832		// 13 key stream blocks; packed it still fits a server command
+#define SB_SEND_BYTES		448		// flush here: the command and a snapshot stay within one packet (832 came to 1140 on the wire)
 #define SB_FLUSH_MS			30000
 #define SB_NONCE			0x5342	// not a team number, so never the legacy encs key stream
 
@@ -317,7 +318,8 @@ void G_SpecBatch_Flush( void ) {
 
 static qboolean SB_Fits( const sbBuf_t *sb, int recLen ) {
 	// header (worst case) + record + crc
-	return (qboolean)( ( sb->len ? sb->len : 4 + 5 ) + recLen + 4 <= SB_MAX_BYTES );
+	// an empty buffer takes any record that fits a command at all
+	return (qboolean)( ( sb->len ? sb->len : 4 + 5 ) + recLen + 4 <= ( sb->len ? SB_SEND_BYTES : SB_MAX_BYTES ) );
 }
 
 static void SB_Append( sbBuf_t *sb, const sbRec_t *r ) {
