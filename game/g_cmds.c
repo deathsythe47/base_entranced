@@ -139,6 +139,12 @@ void DeathmatchScoreboardMessage( gentity_t *ent ) {
 		stringlength += j;
 	}
 
+	// what this client's scoreboard now lists, in order (follow cycling goes by it)
+	for ( j = 0; j < i; j++ ) {
+		ent->client->pers.scoreOrder[j] = level.sortedClients[j];
+	}
+	ent->client->pers.scoreOrderCount = i;
+
 	//still want to know the total # of clients
 	i = level.numConnectedClients;
 
@@ -3031,7 +3037,7 @@ void Cmd_FollowCycle_f( gentity_t *ent, int dir ) {
 	}
 
 	// step through the scoreboard order, from whoever was followed last
-	count = G_FollowOrder( order );
+	count = G_FollowOrder( ent, order );
 	if ( !count ) {
 		return;
 	}

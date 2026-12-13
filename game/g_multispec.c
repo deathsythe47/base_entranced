@@ -141,7 +141,7 @@ static int MS_NextTarget( multiSpec_t *m, int half, int from, int dir, qboolean 
 	if ( wrapped ) {
 		*wrapped = qfalse;
 	}
-	n = G_FollowOrder( all );
+	n = G_FollowOrder( &g_entities[m - ms], all );
 	for ( pass = 0; pass < ( sideOnly || g_gametype.integer < GT_TEAM ? 1 : 2 ); pass++ ) {
 		int k;
 

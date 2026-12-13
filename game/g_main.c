@@ -3473,15 +3473,36 @@ int QDECL SortRanks( const void *a, const void *b ) {
 }
 
 /*
-	followable clients in scoreboard order: by rank, and in team gametypes red, then blue, then the rest.
-	returns the count
+	followable clients in the order the viewer's scoreboard lists them: in team gametypes red, then blue, then
+	the rest, each in the order of the last score list the viewer was sent (anyone missing from it after, by
+	rank). returns the count
 */
-int G_FollowOrder( int *out ) {
-	int count = 0, pass, i;
+int G_FollowOrder( gentity_t *viewer, int *out ) {
+	int list[MAX_CLIENTS], n = 0, count = 0, pass, i;
+	qboolean seen[MAX_CLIENTS] = { qfalse };
+
+	if ( viewer && viewer->client ) {
+		for ( i = 0; i < viewer->client->pers.scoreOrderCount; i++ ) {
+			const int c = viewer->client->pers.scoreOrder[i];
+
+			if ( c >= 0 && c < MAX_CLIENTS && !seen[c] ) {
+				seen[c] = qtrue;
+				list[n++] = c;
+			}
+		}
+	}
+	for ( i = 0; i < level.numConnectedClients; i++ ) {
+		const int c = level.sortedClients[i];
+
+		if ( !seen[c] ) {
+			seen[c] = qtrue;
+			list[n++] = c;
+		}
+	}
 
 	for ( pass = 0; pass < ( g_gametype.integer >= GT_TEAM ? 3 : 1 ); pass++ ) {
-		for ( i = 0; i < level.numConnectedClients; i++ ) {
-			const int c = level.sortedClients[i];
+		for ( i = 0; i < n; i++ ) {
+			const int c = list[i];
 			const gclient_t *cl = &level.clients[c];
 			int group = 0;
 
