@@ -2659,6 +2659,7 @@ void G_ObitResendFrame( void );
 void G_ObitResendClientReset( int clientNum );
 void AddScore( gentity_t *ent, vec3_t origin, int score );
 void CalculateRanks( void );
+int G_FollowOrder( int *out );
 qboolean SpotWouldTelefrag( gentity_t *spot );
 void NormalizeName(const char *in, char *out, int outSize, int colorlessSize);
 #ifdef NEWMOD_SUPPORT

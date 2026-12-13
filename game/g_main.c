@@ -3472,6 +3472,33 @@ int QDECL SortRanks( const void *a, const void *b ) {
 	return 0;
 }
 
+/*
+	followable clients in scoreboard order: by rank, and in team gametypes red, then blue, then the rest.
+	returns the count
+*/
+int G_FollowOrder( int *out ) {
+	int count = 0, pass, i;
+
+	for ( pass = 0; pass < ( g_gametype.integer >= GT_TEAM ? 3 : 1 ); pass++ ) {
+		for ( i = 0; i < level.numConnectedClients; i++ ) {
+			const int c = level.sortedClients[i];
+			const gclient_t *cl = &level.clients[c];
+			int group = 0;
+
+			if ( cl->pers.connected != CON_CONNECTED || cl->sess.sessionTeam == TEAM_SPECTATOR ) {
+				continue;
+			}
+			if ( g_gametype.integer >= GT_TEAM ) {
+				group = cl->sess.sessionTeam == TEAM_RED ? 0 : cl->sess.sessionTeam == TEAM_BLUE ? 1 : 2;
+			}
+			if ( group == pass ) {
+				out[count++] = c;
+			}
+		}
+	}
+	return count;
+}
+
 qboolean gQueueScoreMessage = qfalse;
 int gQueueScoreMessageTime = 0;
 

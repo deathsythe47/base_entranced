@@ -3010,8 +3010,7 @@ Cmd_FollowCycle_f
 =================
 */
 void Cmd_FollowCycle_f( gentity_t *ent, int dir ) {
-	int		clientnum;
-	int		original;
+	int		order[MAX_CLIENTS], count, pos = -1, i;
 
 	// if they are playing a tournement game, count as a loss
 	if ( (g_gametype.integer == GT_DUEL || g_gametype.integer == GT_POWERDUEL)
@@ -3031,37 +3030,25 @@ void Cmd_FollowCycle_f( gentity_t *ent, int dir ) {
 		G_Error( "Cmd_FollowCycle_f: bad dir %i", dir );
 	}
 
-	clientnum = ent->client->sess.spectatorClient;
-	if (clientnum < 0) clientnum += level.maxclients;
-	original = clientnum;
-	do {
-		clientnum += dir;
-		if ( clientnum >= level.maxclients ) {
-			clientnum = 0;
-		}
-		if ( clientnum < 0 ) {
-			clientnum = level.maxclients - 1;
-		}
-
-		// can only follow connected clients
-		if ( level.clients[ clientnum ].pers.connected != CON_CONNECTED ) {
-			continue;
-		}
-
-		// can't follow another spectator
-		if (/*(!g_followSpectator.integer || level.clients[ clientnum ].sess.spectatorState == SPECTATOR_FOLLOW)
-			&&*/ level.clients[ clientnum ].sess.sessionTeam == TEAM_SPECTATOR ) {
-			continue;
-		}
-
-		// this is good, we can use it
-		ent->client->sess.spectatorClient = clientnum;
-		ent->client->sess.spectatorState = SPECTATOR_FOLLOW;
-		SiegeGhostUpdate(ent - g_entities, qtrue); // force a ghost update since we changed follow targets
+	// step through the scoreboard order, from whoever was followed last
+	count = G_FollowOrder( order );
+	if ( !count ) {
 		return;
-	} while ( clientnum != original );
-
-	// leave it where it was
+	}
+	for ( i = 0; i < count; i++ ) {
+		if ( order[i] == ent->client->sess.spectatorClient ) {
+			pos = i;
+			break;
+		}
+	}
+	if ( pos < 0 ) {
+		pos = dir > 0 ? 0 : count - 1;
+	} else {
+		pos = ( pos + dir + count ) % count;
+	}
+	ent->client->sess.spectatorClient = order[pos];
+	ent->client->sess.spectatorState = SPECTATOR_FOLLOW;
+	SiegeGhostUpdate(ent - g_entities, qtrue); // force a ghost update since we changed follow targets
 }
 
 void Cmd_FollowFlag_f( gentity_t *ent ) 

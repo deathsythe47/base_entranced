@@ -132,17 +132,21 @@ static int MS_Viewpoint( int t, qboolean *ghost ) {
 
 /*
 	the next player for a half after `from` (-1 = the first, or the last going backwards): the half's side in
-	client order, then the other team unless `sideOnly`. without teams never the other half's player.
+	scoreboard order, then the other team unless `sideOnly`. without teams never the other half's player.
 	`wrapped` (may be NULL) is set when the step went past either end
 */
 static int MS_NextTarget( multiSpec_t *m, int half, int from, int dir, qboolean sideOnly, qboolean *wrapped ) {
-	int order[MAX_CLIENTS], count = 0, pos = -1, i, pass;
+	int order[MAX_CLIENTS], count = 0, pos = -1, i, pass, all[MAX_CLIENTS], n;
 
 	if ( wrapped ) {
 		*wrapped = qfalse;
 	}
+	n = G_FollowOrder( all );
 	for ( pass = 0; pass < ( sideOnly || g_gametype.integer < GT_TEAM ? 1 : 2 ); pass++ ) {
-		for ( i = 0; i < level.maxclients; i++ ) {
+		int k;
+
+		for ( k = 0; k < n; k++ ) {
+			i = all[k];
 			if ( !MS_OnTeam( i ) || MS_OnSide( half, i ) != ( pass == 0 ) ) {
 				continue;
 			}
