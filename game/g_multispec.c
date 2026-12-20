@@ -54,10 +54,16 @@ typedef struct {
 	int			pendingUntil;
 } multiSpec_t;
 
+extern qboolean gSiegeRoundBegun, gSiegeRoundEnded;
+
 static multiSpec_t ms[MAX_CLIENTS];
 static int msGave[MAX_CLIENTS][2];		// level.time until which a client's team heal / team energize notice shows
 static int		msFallStamp[MAX_CLIENTS];	// the fallingToDeath whose start msFallOrigin holds, 0 = none
 static vec3_t	msFallOrigin[MAX_CLIENTS];
+
+// bit per client. the game starts over on a siege round switch, so this goes through a cvar
+static unsigned	msHad;			// had it on before this restart: may have it before the round starts
+static unsigned	msCutOff;		// ended by this level's intermission
 
 // what auto shows per half, found once a frame for every spectator
 static int		msAutoTime;
@@ -69,6 +75,21 @@ void G_MultiSpec_Init( void ) {
 	memset( msGave, 0, sizeof( msGave ) );
 	memset( msFallStamp, 0, sizeof( msFallStamp ) );
 	msAutoTime = -1;
+	msHad = (unsigned)trap_Cvar_VariableIntegerValue( "g_multiSpecCarry" );
+	msCutOff = 0;
+	trap_Cvar_Set( "g_multiSpecCarry", "0" );
+}
+
+void G_MultiSpec_Shutdown( qboolean restart ) {
+	unsigned	mask = msCutOff;
+	int			i;
+
+	for ( i = 0; i < MAX_CLIENTS; i++ ) {
+		if ( ms[i].on ) {
+			mask |= 1u << i;
+		}
+	}
+	trap_Cvar_Set( "g_multiSpecCarry", va( "%i", restart ? (int)mask : 0 ) );
 }
 
 // where a client's fall to death began: its origin the first frame the fall shows. qfalse = not falling
@@ -290,6 +311,9 @@ void G_MultiSpec_Stop( gentity_t *ent, qboolean resumeFollow ) {
 		return;
 	}
 	m->on = qfalse;
+	if ( level.intermissiontime ) {
+		msCutOff |= 1u << ( ent - g_entities );
+	}
 	m->pressTime[0] = m->pressTime[1] = 0;
 	MS_ParkViews( m );
 	if ( resumeFollow && ent->client && ent->client->sess.sessionTeam == TEAM_SPECTATOR
@@ -332,6 +356,11 @@ static void MS_Start( gentity_t *ent, const int *resume ) {
 	}
 	if ( cl->sess.sessionTeam != TEAM_SPECTATOR || cl->tempSpectate >= level.time ) {
 		trap_SendServerCommand( ent - g_entities, "print \"Multi spec is for spectators.\n\"" );
+		return;
+	}
+	if ( g_gametype.integer == GT_SIEGE && !gSiegeRoundBegun && !gSiegeRoundEnded
+		&& !( msHad & ( 1u << ( ent - g_entities ) ) ) ) {
+		trap_SendServerCommand( ent - g_entities, "print \"Multi spec is not available until the round starts.\n\"" );
 		return;
 	}
 	for ( i = 0; i < MS_HALVES * 2; i++ ) {
@@ -892,6 +921,8 @@ void G_MultiSpec_ClientGone( int clientNum ) {
 		MS_FreeViews( &ms[clientNum] );
 		memset( &ms[clientNum], 0, sizeof( ms[clientNum] ) );
 		msGave[clientNum][0] = msGave[clientNum][1] = 0;
+		msHad &= ~( 1u << clientNum );
+		msCutOff &= ~( 1u << clientNum );
 		msFallStamp[clientNum] = 0;
 	}
 }

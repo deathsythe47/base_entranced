@@ -3392,6 +3392,7 @@ extern vmCvar_t		g_multiSpec;
 
 // g_multispec.c
 void		G_MultiSpec_Init( void );
+void		G_MultiSpec_Shutdown( qboolean restart );
 void		G_MultiSpec_Cmd( gentity_t *ent );
 qboolean	G_MultiSpec_Active( gentity_t *ent );
 void		G_MultiSpec_Stop( gentity_t *ent, qboolean resumeFollow );
