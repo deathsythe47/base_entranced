@@ -953,25 +953,31 @@ void G_MultiSpec_Sweep( void ) {
 /*
 	what lists that show who a spectator watches say about a multi spec spectator: the players its halves
 	show, left half first (`shown`, returns how many, 0-2; a half on auto watching a flag shows nobody),
-	and whether any half is on auto
+	and whether any half is on auto; `halves` = MSLIST_* flags, 0 when not in multi spec
 */
-int G_MultiSpec_ListState( int clientNum, int shown[MS_HALVES], qboolean *anyAuto ) {
+int G_MultiSpec_ListState( int clientNum, int shown[MS_HALVES], qboolean *anyAuto, int *halves ) {
 	multiSpec_t	*m;
 	int			i, n = 0;
 
 	*anyAuto = qfalse;
+	*halves = 0;
 	if ( clientNum < 0 || clientNum >= MAX_CLIENTS || !ms[clientNum].on ) {
 		return 0;
 	}
 	m = &ms[clientNum];
+	*halves = MSLIST_ON;
 	for ( i = 0; i < MS_HALVES; i++ ) {
 		if ( m->autoFlag[i] ) {
 			*anyAuto = qtrue;
+			*halves |= i ? MSLIST_RIGHT_AUTO : MSLIST_LEFT_AUTO;
 			if ( m->onFlag[i] ) {
 				continue;
 			}
 		}
 		if ( MS_OnTeam( m->target[i] ) ) {
+			if ( i && !n ) {
+				*halves |= MSLIST_FIRST_RIGHT;
+			}
 			shown[n++] = m->target[i];
 		}
 	}

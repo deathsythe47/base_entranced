@@ -3400,7 +3400,12 @@ void		G_MultiSpec_Buttons( gentity_t *ent, int buttons, int oldbuttons );
 void		G_MultiSpec_EndFrame( gentity_t *ent );
 void		G_MultiSpec_ClientGone( int clientNum );
 void		G_MultiSpec_Sweep( void );
-int			G_MultiSpec_ListState( int clientNum, int shown[2], qboolean *anyAuto );
+// G_MultiSpec_ListState's per-half state
+#define MSLIST_ON			( 1 << 0 )	// in multi spec
+#define MSLIST_LEFT_AUTO	( 1 << 1 )
+#define MSLIST_RIGHT_AUTO	( 1 << 2 )
+#define MSLIST_FIRST_RIGHT	( 1 << 3 )	// shown[0] is the right half's player (the left half shows nobody)
+int			G_MultiSpec_ListState( int clientNum, int shown[2], qboolean *anyAuto, int *halves );
 void		G_MultiSpec_NoteFollowClick( gentity_t *ent );
 int			G_MultiSpec_FollowButtons( gentity_t *ent, int buttons, int oldbuttons );
 int			G_MultiSpec_GhostWatching( const gclient_t *cl, qboolean *ghost );

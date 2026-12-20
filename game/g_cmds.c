@@ -86,15 +86,17 @@ void DeathmatchScoreboardMessage( gentity_t *ent ) {
 		else if (cl->pers.connected == CON_CONNECTED &&
 			!cl->sess.isInkognito && !(g_lockdown.integer && !G_ClientIsWhitelisted(level.sortedClients[i]))) {
 			// multi spec: the players its halves show, left first, and whether a half is on auto
-			int msShown[2];
+			int msShown[2], msHalves;
 			qboolean msAuto;
-			int msCount = G_MultiSpec_ListState(cl - level.clients, msShown, &msAuto);
+			int msCount = G_MultiSpec_ListState(cl - level.clients, msShown, &msAuto, &msHalves);
 			if (msCount >= 1)
 				specMix = 0b1 | ((msShown[0] & 0b11111) << 1);
 			if (msCount >= 2)
 				specMix |= (1 << 17) | ((msShown[1] & 0b11111) << 18);
 			if (msAuto)
 				specMix |= 1 << 16;
+			// bits 23-26: in multi spec, left half auto, right half auto, first shown player is the right half's
+			specMix |= (msHalves & 0b1111) << 23;
 		}
 		int realPing;
 		if (cl->pers.connected != CON_CONNECTED)
