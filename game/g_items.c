@@ -373,6 +373,60 @@ void ShieldTouch(gentity_t *self, gentity_t *other, trace_t *trace)
 }
 
 
+// siege_toy: a player who spawns inside a standing shield turns it off, as a teammate of its owner does; ShieldGoSolid
+// keeps it off until nobody is in it
+void G_ToySpawnInShield(gentity_t *ent) {
+	int list[MAX_GENTITIES];
+
+	if (!level.toyV3 || !ent->client)
+		return;
+	int n = trap_EntitiesInBox(ent->r.absmin, ent->r.absmax, list, MAX_GENTITIES);
+	for (int i = 0; i < n; i++) {
+		gentity_t *shield = &g_entities[list[i]];
+		if (!shield->inuse || shield->touch != ShieldTouch || !(shield->r.contents & CONTENTS_SOLID))
+			continue;
+		int k;
+		for (k = 0; k < 3; k++) { // overlapping, not just touching
+			if (ent->r.absmin[k] >= shield->r.absmax[k] || ent->r.absmax[k] <= shield->r.absmin[k])
+				break;
+		}
+		if (k < 3)
+			continue;
+		if (debug_shieldLog.integer)
+			G_LogPrintf("G_ToySpawnInShield() Disabling shield %i for client %i spawning in it\n", shield - g_entities, ent - g_entities);
+		ShieldGoNotSolid(shield);
+	}
+}
+
+// siege_toy: how many shields this player's class can have out at once ("maxshields"), 0 = no limit and one per life
+static int MaxShields(gentity_t *ent) {
+	if (level.siegeMap != SIEGEMAP_TOY || g_gametype.integer != GT_SIEGE || !ent || !ent->client || ent - g_entities >= MAX_CLIENTS || ent->client->siegeClass == -1)
+		return 0;
+	return bgSiegeClasses[ent->client->siegeClass].maxShields;
+}
+
+// siege_toy v3: a shield in front of the master bath's wall at the step stool may not cover both of its doors (the tunnel's,
+// y 5152..5216, and the duct's, y 5414..5478; genmap TDY, doors26 _SY), or defense from the tunnel reaches no ladder.
+// between the doors it shrinks to the gap; past one door its far end stops short of the other
+static void ToyStation2Shield(const gentity_t *ent, qboolean xaxis, int *posWidth, int *negWidth) {
+	const float x = ent->r.currentOrigin[0], y = ent->r.currentOrigin[1], z = ent->r.currentOrigin[2];
+	const float d1 = 5232, d2 = 5398; // the main door's far side and the duct door's near side, 16 units of margin each
+	if (level.siegeMap != SIEGEMAP_TOY || level.toyVersion != 3 || xaxis || x < 3344 || x > 3400 || z < 780 || z > 900)
+		return;
+	if (y - *negWidth >= 5216 || y + *posWidth <= 5414) // reaches into at most one door
+		return;
+	if (y >= d1 && y <= d2) {
+		*negWidth = (int)(y - d1);
+		*posWidth = (int)(d2 - y);
+	}
+	else if (y < d1)
+		*posWidth = (int)(d2 - y);
+	else
+		*negWidth = (int)(y - d1);
+	if (*posWidth < 0) *posWidth = 0;
+	if (*negWidth < 0) *negWidth = 0;
+}
+
 // After a short delay, create the shield by expanding in all directions.
 void CreateShield(gentity_t *ent)
 {
@@ -394,7 +448,7 @@ void CreateShield(gentity_t *ent)
 	qboolean	xaxis;
 	int			paramData = 0;
 
-	if (ent->shieldType) {
+	if (ent->shieldType && !MaxShields(ent->parent)) {
 		// remove old shields
 		for (int i = level.maxclients; i < MAX_GENTITIES; i++) {
 			gentity_t *oldShield = &g_entities[i];
@@ -440,6 +494,7 @@ void CreateShield(gentity_t *ent)
 	// negative trace
 	trap_Trace(&tr, start, 0, 0, negTraceEnd, ent->s.number, MASK_SHOT & ~CONTENTS_BODY);
 	negWidth = maxHalfWidth * tr.fraction;
+	ToyStation2Shield(ent, xaxis, &posWidth, &negWidth);
 
 	// kef -- monkey with dimensions and place origin in center
 	halfWidth = (posWidth + negWidth) >> 1;
@@ -614,6 +669,7 @@ qboolean PlaceShield(gentity_t *playerent) {
 			shield->think = CreateShield;
 			shield->nextthink = level.time + 500;	// power up after .5 seconds
 			shield->parent = playerent;
+			shield->genericValue8 = level.time; // when it was placed
 			if (shield->parent && shield->parent->client && shield->parent->client->siegeClass != -1 && bgSiegeClasses[shield->parent->client->siegeClass].classflags & (1 << CFL_SMALLSHIELD))
 				shield->shieldType = CFL_SMALLSHIELD;
 			else if (shield->parent && shield->parent->client && shield->parent->client->siegeClass != -1 && bgSiegeClasses[shield->parent->client->siegeClass].classflags & (1 << CFL_BIGSMALLSHIELD))
@@ -665,6 +721,31 @@ qboolean PlaceShield(gentity_t *playerent) {
 	return qfalse;
 }
 
+// whether the player keeps the shield item after placing one
+qboolean G_HasMoreShields(gentity_t *ent) {
+	return level.shieldsUsedThisLife[ent - g_entities] < MaxShields(ent) ? qtrue : qfalse;
+}
+
+// the oldest shields go when a new one is over the limit
+static void RemoveOldShields(gentity_t *ent, int max) {
+	while (1) {
+		gentity_t *oldest = NULL;
+		int n = 0;
+		for (int i = MAX_CLIENTS; i < level.num_entities; i++) {
+			gentity_t *shield = &g_entities[i];
+			if (!shield->inuse || shield->parent != ent || shield->s.eType != ET_SPECIAL || shield->s.modelindex != HI_SHIELD ||
+				shield->think == G_FreeEntity)
+				continue;
+			n++;
+			if (!oldest || shield->genericValue8 < oldest->genericValue8)
+				oldest = shield;
+		}
+		if (n <= max)
+			return;
+		ShieldRemove(oldest);
+	}
+}
+
 void ItemUse_Binoculars(gentity_t *ent)
 {
 	if (!ent || !ent->client)
@@ -697,7 +778,61 @@ void ItemUse_Shield(gentity_t *ent)
 {
 	if (ent && ent->client && ent->client->emoted)
 		return;
-	PlaceShield(ent);
+	int max = MaxShields(ent);
+	qboolean placed = PlaceShield(ent);
+	if (!max)
+		return;
+	if (placed) {
+		RemoveOldShields(ent, max);
+		level.shieldsUsedThisLife[ent - g_entities]++;
+	}
+	if (G_HasMoreShields(ent))
+		G_ToyKeepItem(ent, HI_SHIELD);
+}
+
+/*
+siege_toy: the use button took the item and selected the next one; with more of it left it stays selected. the client
+also cycles its own selection on when it sees the use, and if its item bar was up it sends that item in every usercmd
+(invensel) from then on, which would select it again here. so if the client's selection was this item, the one it
+would cycle to is remembered and G_ToyFilterInvensel ignores it until the client picks anything else
+*/
+extern void BG_CycleInven(playerState_t *ps, int direction);
+void G_ToyKeepItem(gentity_t *ent, int tag) {
+	playerState_t *ps = &ent->client->ps;
+	int c = ent - g_entities;
+
+	ps->stats[STAT_HOLDABLE_ITEMS] |= (1 << tag);
+	ps->stats[STAT_HOLDABLE_ITEM] = BG_GetItemIndexByTag(tag, IT_HOLDABLE);
+	if (!level.toyV3 || c < 0 || c >= MAX_CLIENTS || (ent->r.svFlags & SVF_BOT) || ent->client->pers.cmd.invensel != tag)
+		return;
+
+	playerState_t next = *ps;
+	BG_CycleInven(&next, 1);
+	int stale = bg_itemlist[next.stats[STAT_HOLDABLE_ITEM]].giTag;
+	level.toyStaleSel[c] = stale != tag ? stale : 0;
+	level.toyStaleSelTime[c] = level.time;
+	level.toyStaleSelArmed[c] = qfalse;
+}
+
+#define TOY_STALE_SEL_WAIT	1500	// ms for the client to see the use and latch its next item
+void G_ToyFilterInvensel(gentity_t *ent) {
+	int c = ent - g_entities;
+	usercmd_t *cmd = &ent->client->pers.cmd;
+
+	if (!level.toyStaleSel[c])
+		return;
+	if (level.siegeMap != SIEGEMAP_TOY || !ent->client->ps.stats[STAT_HOLDABLE_ITEM]) {
+		level.toyStaleSel[c] = 0;
+		return;
+	}
+	if (cmd->invensel == level.toyStaleSel[c]) {
+		level.toyStaleSelArmed[c] = qtrue;
+		cmd->invensel = bg_itemlist[ent->client->ps.stats[STAT_HOLDABLE_ITEM]].giTag;
+	}
+	else if (level.toyStaleSelArmed[c] || cmd->invensel != bg_itemlist[ent->client->ps.stats[STAT_HOLDABLE_ITEM]].giTag ||
+		level.time - level.toyStaleSelTime[c] > TOY_STALE_SEL_WAIT) {
+		level.toyStaleSel[c] = 0; // the client picked something itself, or never latched
+	}
 }
 
 //--------------------------
@@ -745,6 +880,118 @@ void pas_fire( gentity_t *ent )
 	{
 		G_RunObject(ent);
 	}
+}
+
+/*
+flamethrower sentries, placed by a class with "flamesentry 1" (siege_toy v3's d tech). while aimed at an enemy in reach
+they burn him at TOY_FLAME_DPS (armor soaks it first, a saber can't block it) and, once he is out of the flame, for TOY_BURN_MS more
+at TOY_BURN_DPS. a burning player sets an unlit teammate within TOY_FIRE_SPREAD on fire (a fresh after-burn), but never
+anyone his fire already passed through; a direct hit starts a new fire. any healing puts it out. a player who dies burning leaves a
+corpse that burns TOY_BURN_MS and spreads fire the same way, on the body left at respawn too. the map ships the effects and the sound
+*/
+#define TOY_FLAME_REACH		288
+#define TOY_FLAME_CONE		0.94f	// cos of how far off the barrel's aim the flame still reaches someone
+#define TOY_FLAME_DPS		25.0f
+#define TOY_BURN_DPS		3.0f
+#define TOY_BURN_MS			5000
+#define TOY_FIRE_SPREAD		48		// a burning player sets teammates this close (center to center) on fire
+#define TOY_FLAME_GAP		150		// ms after the last hit when a player counts as out of the flame
+#define TOY_FLAME_FX_MS		100		// a held stream: each lasts a little longer, so they join up
+#define TOY_FLAME_SWEEP_MS	32		// a turning one: each lasts 50 ms, so it follows the barrel without leaving a fan behind
+#define TOY_FLAME_SWEEP_DEG	0.5f	// turned at least this far since the last stream: the turning one
+#define TOY_FLAME_FX_DEG	3.0f	// a held stream starts turning at once past this
+#define TOY_BURN_FX_MS		300
+// the map ships the stream in a few lengths, so it never shows past a wall in front of the barrel
+static const struct { int len; const char *fx, *sweep; } toyFlameFx[] = {
+	{ 270, "siege_toy/sentryspray_270", "siege_toy/sentrysweep_270" }, { 230, "siege_toy/sentryspray_230", "siege_toy/sentrysweep_230" },
+	{ 180, "siege_toy/sentryspray_180", "siege_toy/sentrysweep_180" }, { 140, "siege_toy/sentryspray_140", "siege_toy/sentrysweep_140" },
+	{ 100, "siege_toy/sentryspray_100", "siege_toy/sentrysweep_100" }, { 60, "siege_toy/sentryspray_60", "siege_toy/sentrysweep_60" }
+};
+#define TOY_FLAME_FX_COUNT	((int)(sizeof(toyFlameFx) / sizeof(toyFlameFx[0])))
+#define TOY_FLAME_FX_FIRST	(level.toyVersion >= 4 ? 0 : 2)	// v3 ships only the streams up to 180
+#define TOY_BURN_FX			"env/fire"
+#define TOY_CORPSE_FX_Z		(-16)	// a burning corpse's flames, from its origin
+#define TOY_FLAME_LOOP		"sound/siege_toy/sentry_spray.wav"	// a loop cut from boba's flamethrower; no word Newmod's cg_ambientSounds 0 mutes
+#define TOY_AIM_SAMPLES		128		// the aim looks 600 ms back: enough up to sv_fps 200
+
+// the longest stream that stops at the first wall in front of the barrel
+static int ToyFlamePick(const vec3_t muzzle, const vec3_t dir, int ignore, float *clear) {
+	vec3_t end;
+	trace_t tr;
+	int i;
+	int first = TOY_FLAME_FX_FIRST;
+	VectorMA(muzzle, toyFlameFx[first].len, dir, end);
+	trap_Trace(&tr, muzzle, NULL, NULL, end, ignore, MASK_SOLID);
+	*clear = tr.fraction * toyFlameFx[first].len;
+	for (i = first; i < TOY_FLAME_FX_COUNT - 1 && toyFlameFx[i].len > *clear + 24; i++)
+		;
+	return i;
+}
+
+static qboolean ToyFlameSentry(gentity_t *ent) {
+	return ent->toyFlame;
+}
+
+static qboolean ToyFlameTarget(gentity_t *sentry, gentity_t *t) {
+	return t && t->inuse && t->client && t->s.number < MAX_CLIENTS && t->health > 0 && t->client->sess.sessionTeam != TEAM_SPECTATOR &&
+		t->client->sess.sessionTeam != sentry->alliedTeam && t->client->ps.pm_type == PM_NORMAL && t->takedamage && !(t->flags & FL_NOTARGET) ? qtrue : qfalse;
+}
+
+// could the flame reach t if the barrel pointed at him: what it picks and keeps as its target
+static qboolean ToyFlameInReach(gentity_t *sentry, gentity_t *t) {
+	vec3_t pivot, org;
+	VectorCopy(sentry->r.currentOrigin, pivot);
+	pivot[2] += 24;
+	VectorCopy(t->client->ps.origin, org);
+	org[2] += 8;
+	return Distance(pivot, org) <= TOY_FLAME_REACH + 16 ? qtrue : qfalse; // the muzzle is 16 out from the pivot
+}
+
+// each client's recent positions, for the flame sentry's late aim
+static struct {
+	int time[TOY_AIM_SAMPLES];
+	vec3_t pos[TOY_AIM_SAMPLES];
+	int head, count;
+	int tele; // EF_TELEPORT_BIT at the last sample
+} toyAimHist[MAX_CLIENTS];
+
+void G_ToyAimClear(int clientNum) {
+	if (clientNum >= 0 && clientNum < MAX_CLIENTS)
+		toyAimHist[clientNum].count = 0;
+}
+
+static void ToyAimRecord(void) {
+	if (!level.flameSentryClasses)
+		return;
+	for (int i = 0; i < MAX_CLIENTS; i++) {
+		gentity_t *t = &g_entities[i];
+		if (!t->inuse || !t->client || t->client->pers.connected != CON_CONNECTED) {
+			toyAimHist[i].count = 0;
+			continue;
+		}
+		if ((t->client->ps.eFlags & EF_TELEPORT_BIT) != toyAimHist[i].tele) { // teleported: no motion across the jump
+			toyAimHist[i].tele = t->client->ps.eFlags & EF_TELEPORT_BIT;
+			toyAimHist[i].count = 0;
+		}
+		if (toyAimHist[i].count && toyAimHist[i].time[toyAimHist[i].head] >= level.time)
+			continue;
+		toyAimHist[i].head = (toyAimHist[i].head + 1) % TOY_AIM_SAMPLES;
+		toyAimHist[i].time[toyAimHist[i].head] = level.time;
+		VectorCopy(t->client->ps.origin, toyAimHist[i].pos[toyAimHist[i].head]);
+		if (toyAimHist[i].count < TOY_AIM_SAMPLES)
+			toyAimHist[i].count++;
+	}
+}
+
+// where the sentry aims: its enemy, exactly
+static void ToyAimPoint(gentity_t *enemy, vec3_t out) {
+	int c = enemy->s.number;
+	if (c >= MAX_CLIENTS) {
+		VectorCopy(enemy->r.currentOrigin, out);
+		return;
+	}
+	VectorCopy(enemy->client->ps.origin, out); // it tracks him exactly
+	out[2] += 8;
 }
 
 #define TURRET_RADIUS 800
@@ -803,6 +1050,10 @@ static qboolean pas_find_enemies( gentity_t *self )
 		{ 
 			continue;
 		}
+		if ( ToyFlameSentry( self ) && ( !ToyFlameTarget( self, target ) || !ToyFlameInReach( self, target ) ) )
+		{
+			continue;
+		}
 		if (self->genericValue3 == target->s.number)
 		{
 			continue;
@@ -849,7 +1100,7 @@ static qboolean pas_find_enemies( gentity_t *self )
 			VectorCopy( target->r.currentOrigin, org );
 		}
 
-		trap_Trace( &tr, turretShootOrigin, NULL, NULL, org, self->s.number, CONTENTS_SOLID | CONTENTS_BODY | CONTENTS_TERRAIN);
+		trap_Trace( &tr, turretShootOrigin, NULL, NULL, org, self->s.number, ToyFlameSentry( self ) ? CONTENTS_SOLID | CONTENTS_TERRAIN : CONTENTS_SOLID | CONTENTS_BODY | CONTENTS_TERRAIN);
 
 		if ( !tr.allsolid && !tr.startsolid && ( tr.fraction == 1.0 || tr.entityNum == target->s.number ))
 		{
@@ -909,6 +1160,14 @@ void pas_adjust_enemy( gentity_t *ent )
 			VectorCopy( ent->enemy->r.currentOrigin, org );
 		}
 
+		if ( ToyFlameSentry( ent ) )
+		{ // from the barrel's pivot, through bodies
+			org2[2] += 24;
+			VectorCopy( ent->enemy->r.currentOrigin, org );
+			org[2] += 8;
+			trap_Trace( &tr, org2, NULL, NULL, org, ent->s.number, CONTENTS_SOLID | CONTENTS_TERRAIN );
+		}
+		else
 		trap_Trace( &tr, org2, NULL, NULL, org, ent->s.number, CONTENTS_SOLID | CONTENTS_BODY | CONTENTS_TERRAIN);
 
 		if ( tr.allsolid || tr.startsolid || tr.fraction < 0.9f || tr.entityNum == ent->s.number )
@@ -919,6 +1178,11 @@ void pas_adjust_enemy( gentity_t *ent )
 				keep = qfalse;
 			}
 		}
+	}
+
+	if ( keep && ToyFlameSentry( ent ) && ( !ToyFlameTarget( ent, ent->enemy ) || !ToyFlameInReach( ent, ent->enemy ) ) )
+	{ // a flame sentry forgets anyone its flame can't reach
+		keep = qfalse;
 	}
 
 	if ( keep )
@@ -944,6 +1208,372 @@ void turret_die(gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int 
 void sentryExpire(gentity_t *self)
 {
 	turret_die(self, self, self, 1000, MOD_UNKNOWN);	
+}
+
+/*
+the client turns the sentry's head toward the entity in s.bolt2's position. a flame sentry points it at a helper
+kept on the server's own aim, so the head and the stream agree
+*/
+static void ToyFlameAimHelper(gentity_t *ent) {
+	gentity_t *aim = ent->toyFlameAim > 0 ? &g_entities[ent->toyFlameAim] : NULL;
+	if (!aim || !aim->inuse || aim->r.ownerNum != ent->s.number) {
+		aim = G_Spawn();
+		if (!aim) {
+			ent->toyFlameAim = 0;
+			return;
+		}
+		aim->classname = "flameSentryAim";
+		aim->s.eType = ET_INVISIBLE;
+		aim->r.svFlags = SVF_BROADCAST; // the client needs it wherever it sees the sentry from
+		aim->r.contents = 0;
+		aim->r.ownerNum = ent->s.number;
+		ent->toyFlameAim = aim->s.number;
+	}
+	if (!ent->enemy) {
+		ent->s.bolt2 = ENTITYNUM_NONE; // the client's idle sweep
+		return;
+	}
+	vec3_t ang = { ent->random, ent->speed, 0 }, dir, p;
+	AngleVectors(ang, dir, NULL, NULL);
+	VectorMA(ent->r.currentOrigin, TOY_FLAME_REACH, dir, p); // from the base, where the client measures from
+	G_SetOrigin(aim, p);
+	trap_LinkEntity(aim);
+	ent->s.bolt2 = aim->s.number;
+}
+
+static void ToyFlameMuzzle(gentity_t *ent, vec3_t muzzle, vec3_t dir) {
+	vec3_t ang = { ent->random, ent->speed, 0 };
+	AngleVectors(ang, dir, NULL, NULL);
+	VectorCopy(ent->r.currentOrigin, muzzle);
+	muzzle[2] += 24;
+	VectorMA(muzzle, 16, dir, muzzle);
+}
+
+// is t in the flame: in reach, near the barrel's aim, nothing solid between
+static qboolean ToyFlameReaches(gentity_t *ent, gentity_t *t, const vec3_t muzzle, const vec3_t dir, vec3_t hitDir) {
+	vec3_t org;
+	trace_t tr;
+	vec3_t pivot;
+	VectorCopy(ent->r.currentOrigin, pivot); // from the pivot the barrel aims from: at point blank the muzzle is beside or past him
+	pivot[2] += 24;
+	VectorCopy(t->client->ps.origin, org);
+	org[2] += 8;
+	VectorSubtract(org, pivot, hitDir);
+	float dist = VectorNormalize(hitDir);
+	if (dist > TOY_FLAME_REACH + 16 || (dist > 32 && DotProduct(hitDir, dir) < TOY_FLAME_CONE)) // right against it, the flame gets him anyway
+		return qfalse;
+	trap_Trace(&tr, pivot, NULL, NULL, org, ent->s.number, CONTENTS_SOLID | CONTENTS_TERRAIN);
+	return tr.fraction == 1.0f && !tr.startsolid ? qtrue : qfalse;
+}
+
+// damage owed by time, paid in whole points
+static void ToyFlameDamage(gentity_t *t, float *owed, float dps, int msec, gentity_t *inflictor, gentity_t *attacker, const vec3_t dir) {
+	*owed += dps * msec / 1000.0f;
+	int n = (int)*owed;
+	if (n < 1)
+		return;
+	*owed -= n;
+	level.toyFlameKill = qtrue; // player_die: the "burned to a crisp" obituary
+	G_Damage(t, inflictor, attacker, (float *)dir, t->client->ps.origin, n, DAMAGE_NO_KNOCKBACK | DAMAGE_NO_HIT_LOC, MOD_SENTRY);
+	level.toyFlameKill = qfalse;
+}
+
+// the flame's hits, on the sentry's 100 ms think in place of its blaster; it turns every frame (G_ToyFlameFrame)
+static void ToyFlameThink(gentity_t *ent, int dt) {
+	gentity_t *owner = &g_entities[ent->genericValue3];
+	vec3_t muzzle, dir, hitDir;
+	qboolean firing = qfalse;
+
+	if (ent->enemy && !ToyFlameTarget(ent, ent->enemy)) {
+		ent->enemy = NULL;
+		ent->s.bolt2 = ENTITYNUM_NONE;
+	}
+	ToyFlameMuzzle(ent, muzzle, dir);
+	// no wind-up: flame as soon as it believes its enemy is near the aim
+	if (ent->enemy && ToyFlameInReach(ent, ent->enemy)) {
+		vec3_t toEnemy, pivot;
+		ToyAimPoint(ent->enemy, toEnemy);
+		VectorCopy(ent->r.currentOrigin, pivot);
+		pivot[2] += 24;
+		VectorSubtract(toEnemy, pivot, toEnemy);
+		firing = VectorNormalize(toEnemy) <= 32 || DotProduct(toEnemy, dir) >= TOY_FLAME_CONE ? qtrue : qfalse;
+	}
+	ent->s.fireflag = 0;
+	ent->toyFlameFiring = firing;
+	if (!firing) {
+		ent->s.loopSound = 0;
+		ent->s.loopIsSoundset = qfalse;
+		return;
+	}
+	ent->s.loopSound = G_SoundIndex(TOY_FLAME_LOOP);
+	ent->s.loopIsSoundset = qfalse;
+
+	// anyone of offense in the stream burns, not only the one it aims at
+	qboolean ownerOk = owner->inuse && owner->client ? qtrue : qfalse;
+	for (int i = 0; i < MAX_CLIENTS; i++) {
+		gentity_t *t = &g_entities[i];
+		if (!ToyFlameTarget(ent, t) || !ToyFlameReaches(ent, t, muzzle, dir, hitDir))
+			continue;
+		if (!level.toyFlameHitTime[i] || level.time - level.toyFlameHitTime[i] > TOY_FLAME_GAP)
+			level.toyBurnFxTime[i] = 0; // a fresh hit shows at once
+		level.toyFlameHitTime[i] = level.time;
+		level.toyFireChain[i] = 1u << i; // a fire of his own: he may pass it to anyone
+		level.toyFlameTeam[i] = t->client->sess.sessionTeam;
+		level.toyFlameAttacker[i] = ownerOk ? owner->s.number : ENTITYNUM_WORLD;
+		level.toyFlameAttackerEnter[i] = ownerOk ? owner->client->pers.enterTime : 0;
+		ToyFlameDamage(t, &level.toyFlameDmg[i], TOY_FLAME_DPS, dt, ent, ownerOk ? owner : ent, hitDir);
+	}
+
+	// the stock ammo lasts 40 shots of 300 ms: the flame lasts as long
+	ent->genericValue12 += dt;
+	while (ent->genericValue12 >= 300 && ent->count > 0) {
+		ent->genericValue12 -= 300;
+		ent->count--;
+	}
+	if (ent->count <= 0) {
+		G_Sound(ent, CHAN_BODY, G_SoundIndex("sound/chars/turret/shutdown.wav"));
+		ent->s.loopSound = 0;
+		ent->s.bolt2 = ENTITYNUM_NONE;
+		ent->s.fireflag = 2;
+		ent->toyFlameFiring = qfalse;
+		ent->think = sentryExpire;
+		ent->nextthink = level.time + TURRET_DEATH_DELAY;
+	}
+}
+
+// every frame the barrel points straight at its enemy, or idly sweeps
+static void ToyFlameTurn(gentity_t *ent, int dt) {
+	float diffYaw, diffPitch = 0;
+
+	ent->speed = AngleNormalize360(ent->speed);
+	ent->random = AngleNormalize360(ent->random);
+	if (ent->enemy && ent->enemy->inuse && ent->enemy->client) {
+		vec3_t org, pivot, desired;
+		ToyAimPoint(ent->enemy, org);
+		VectorCopy(ent->r.currentOrigin, pivot);
+		pivot[2] += 24;
+		VectorSubtract(org, pivot, org);
+		vectoangles(org, desired);
+		diffYaw = AngleSubtract(ent->speed, desired[YAW]);
+		diffPitch = AngleSubtract(ent->random, desired[PITCH]);
+	} else {
+		// the stock idle sweep: this much per 100 ms think, so at the same rate per frame
+		diffYaw = sin(level.time * 0.0001f + ent->count) * 2.0f;
+		if (fabs(diffYaw) > 0.25f)
+			ent->speed -= diffYaw * dt / FRAMETIME;
+		return;
+	}
+	ent->speed -= diffYaw; // straight onto him, no turn rate
+	ent->random -= diffPitch;
+}
+
+// the stream effect while firing: a held barrel plays the full stream every TOY_FLAME_FX_MS, a turning one a short-lived
+// stream every TOY_FLAME_SWEEP_MS, so the flame turns with the head
+static void ToyFlameStream(gentity_t *ent) {
+	if (!ent->toyFlameFiring)
+		return;
+	float moved = fabs(AngleSubtract(ent->speed, ent->toyFlameFxAng[YAW]));
+	float movedPitch = fabs(AngleSubtract(ent->random, ent->toyFlameFxAng[PITCH]));
+	if (movedPitch > moved)
+		moved = movedPitch;
+	if (level.time < ent->genericValue11 && (moved < TOY_FLAME_FX_DEG || level.time - ent->toyFlameFxTime < TOY_FLAME_SWEEP_MS))
+		return;
+	qboolean sweep = moved >= TOY_FLAME_SWEEP_DEG ? qtrue : qfalse;
+	vec3_t muzzle, dir, ang = { ent->random, ent->speed, 0 };
+	float clear;
+	ToyFlameMuzzle(ent, muzzle, dir);
+	int i = ToyFlamePick(muzzle, dir, ent->s.number, &clear);
+	const char *fx = sweep ? toyFlameFx[i].sweep : toyFlameFx[i].fx;
+	ent->toyFlameFxTime = level.time;
+	ent->genericValue11 = level.time + (sweep ? TOY_FLAME_SWEEP_MS : TOY_FLAME_FX_MS); // after a short one, the next comes as soon
+	ent->toyFlameFxAng[YAW] = ent->speed;
+	ent->toyFlameFxAng[PITCH] = ent->random;
+	G_PlayEffectID(G_EffectIndex(fx), muzzle, ang);
+	if (TOY_FLAME_FX_FIRST && i == TOY_FLAME_FX_FIRST && clear >= toyFlameFx[i].len - 1) {
+		// v3 ships streams up to 180 only: past an unblocked one, a second carries on from near its end out to the reach
+		vec3_t mid;
+		float clear2;
+		VectorMA(muzzle, toyFlameFx[i].len - 10, dir, mid);
+		int j = ToyFlamePick(mid, dir, ent->s.number, &clear2);
+		while (j < TOY_FLAME_FX_COUNT - 1 && toyFlameFx[j].len > TOY_FLAME_REACH - toyFlameFx[i].len)
+			j++;
+		if (clear2 > 36)
+			G_PlayEffectID(G_EffectIndex(sweep ? toyFlameFx[j].sweep : toyFlameFx[j].fx), mid, ang);
+	}
+}
+
+void pas_think( gentity_t *ent );
+
+// every server frame but in a pause: each flame sentry's barrel turns, the helper the client's turret head follows goes with it,
+// and the stream shows where the barrel points; its target and hits stay on its 100 ms think
+void G_ToyFlameFrame(void) {
+	if (!level.flameSentryClasses)
+		return;
+	int dt = G_FrameMsec();
+	for (int i = MAX_CLIENTS; i < level.num_entities; i++) {
+		gentity_t *ent = &g_entities[i];
+		if (!ent->inuse || !ent->toyFlame || ent->think != pas_think || !ent->damage || !ent->r.contents)
+			continue; // freed, expiring, not yet set up or a player stuck in it: as its think
+		ToyFlameTurn(ent, dt);
+		ToyFlameAimHelper(ent);
+		ToyFlameStream(ent);
+	}
+}
+
+void G_ToyFlamePrecache(void) {
+	memset(toyAimHist, 0, sizeof(toyAimHist));
+	for (int i = TOY_FLAME_FX_FIRST; i < TOY_FLAME_FX_COUNT; i++) {
+		G_EffectIndex(toyFlameFx[i].fx);
+		G_EffectIndex(toyFlameFx[i].sweep);
+	}
+	G_EffectIndex(TOY_BURN_FX);
+	G_SoundIndex(TOY_FLAME_LOOP);
+}
+
+void G_ToyBurnClear(int clientNum) {
+	if (clientNum < 0 || clientNum >= MAX_CLIENTS)
+		return;
+	level.toyFlameHitTime[clientNum] = level.toyBurnTime[clientNum] = level.toyBurnFxTime[clientNum] = 0;
+	level.toyFlameDmg[clientNum] = level.toyBurnDmg[clientNum] = 0;
+	level.toyFireChain[clientNum] = 0;
+	level.toyBurnHealth[clientNum] = 0;
+}
+
+// a fire at org sets unlit players of team touching it on fire, except those it came through (chain)
+static void ToyFireSpreadFrom(const vec3_t org, int team, int attacker, int attackerEnter, unsigned int chain) {
+	for (int j = 0; j < MAX_CLIENTS; j++) {
+		gentity_t *t = &g_entities[j];
+		if (level.toyFlameHitTime[j] || (chain & (1u << j)) || !t->inuse || !t->client || t->health <= 0 ||
+			t->client->sess.sessionTeam != team || t->client->tempSpectate >= level.time || Distance(t->client->ps.origin, org) > TOY_FIRE_SPREAD)
+			continue;
+		level.toyFlameHitTime[j] = level.time - TOY_FLAME_GAP; // out of the flame already: the after-burn starts now
+		level.toyBurnTime[j] = level.toyBurnFxTime[j] = 0;
+		level.toyBurnDmg[j] = level.toyFlameDmg[j] = 0;
+		level.toyFlameTeam[j] = team;
+		level.toyFlameAttacker[j] = attacker; // the sentry's owner gets the kill
+		level.toyFlameAttackerEnter[j] = attackerEnter;
+		level.toyFireChain[j] = chain | (1u << j);
+	}
+}
+
+// a burning player sets unlit teammates touching him on fire, except those his fire came through
+static void ToyFireSpread(int i) {
+	ToyFireSpreadFrom(g_entities[i].client->ps.origin, level.toyFlameTeam[i], level.toyFlameAttacker[i], level.toyFlameAttackerEnter[i],
+		level.toyFireChain[i] | (1u << i));
+}
+
+// he died burning: his corpse burns a fresh TOY_BURN_MS
+static void ToyCorpseIgnite(int i) {
+	level.toyCorpseUntil[i] = level.time + TOY_BURN_MS;
+	level.toyCorpseEnt[i] = i;
+	level.toyCorpseFxTime[i] = 0;
+	level.toyCorpseTeam[i] = level.toyFlameTeam[i];
+	level.toyCorpseAttacker[i] = level.toyFlameAttacker[i];
+	level.toyCorpseAttackerEnter[i] = level.toyFlameAttackerEnter[i];
+	level.toyCorpseChain[i] = level.toyFireChain[i] | (1u << i);
+}
+
+// at respawn the fire moves to the body left behind (body NULL: none, so it goes out)
+void G_ToyCorpseBody(gentity_t *ent, gentity_t *body) {
+	int i = ent - g_entities;
+	if (i < 0 || i >= MAX_CLIENTS || !level.toyCorpseUntil[i] || level.toyCorpseEnt[i] != i)
+		return;
+	if (body)
+		level.toyCorpseEnt[i] = body - g_entities;
+	else
+		level.toyCorpseUntil[i] = 0;
+}
+
+// every burning corpse: its flames, and fire for teammates who come close
+static void ToyCorpseFrame(void) {
+	for (int i = 0; i < MAX_CLIENTS; i++) {
+		if (!level.toyCorpseUntil[i])
+			continue;
+		gentity_t *c = &g_entities[level.toyCorpseEnt[i]];
+		vec3_t org;
+		if (level.time >= level.toyCorpseUntil[i] || level.intermissiontime || !c->inuse ||
+			(level.toyCorpseEnt[i] < MAX_CLIENTS ? !c->client || c->health > 0 || c->client->sess.sessionTeam != level.toyCorpseTeam[i] :
+				c->r.contents != CONTENTS_CORPSE || c->r.ownerNum != i)) {
+			level.toyCorpseUntil[i] = 0;
+			continue;
+		}
+		VectorCopy(level.toyCorpseEnt[i] < MAX_CLIENTS ? c->client->ps.origin : c->r.currentOrigin, org);
+		ToyFireSpreadFrom(org, level.toyCorpseTeam[i], level.toyCorpseAttacker[i], level.toyCorpseAttackerEnter[i], level.toyCorpseChain[i]);
+		if (level.time >= level.toyCorpseFxTime[i]) {
+			vec3_t ang = { -90, 0, 0 }, p;
+			VectorCopy(org, p);
+			p[2] += TOY_CORPSE_FX_Z;
+			G_PlayEffectID(G_EffectIndex(TOY_BURN_FX), p, ang);
+			level.toyCorpseFxTime[i] = level.time + TOY_BURN_FX_MS;
+		}
+	}
+}
+
+// every server frame: the aim's position history, the after-burn once out of the flame, and fire on whoever is burning
+void G_ToyBurnFrame(void) {
+	if (level.pause.state != PAUSE_NONE) { // nothing burns in a pause: every clock here waits it out
+		int d = level.time - level.previousTime;
+		for (int i = 0; i < MAX_CLIENTS; i++) {
+			if (level.toyFlameHitTime[i]) {
+				level.toyFlameHitTime[i] += d;
+				if (level.toyBurnTime[i])
+					level.toyBurnTime[i] += d;
+				if (level.toyBurnFxTime[i])
+					level.toyBurnFxTime[i] += d;
+			}
+			if (level.toyCorpseUntil[i]) {
+				level.toyCorpseUntil[i] += d;
+				if (level.toyCorpseFxTime[i])
+					level.toyCorpseFxTime[i] += d;
+			}
+			for (int k = 0; k < toyAimHist[i].count; k++)
+				toyAimHist[i].time[(toyAimHist[i].head + TOY_AIM_SAMPLES - k) % TOY_AIM_SAMPLES] += d;
+		}
+		for (int i = MAX_CLIENTS; i < level.num_entities; i++) { // its think's dt (damage, ammo) leaves the pause out
+			gentity_t *ent = &g_entities[i];
+			if (ent->inuse && ent->toyFlame && ent->tickLastThink > 0)
+				ent->tickLastThink += d;
+		}
+		return;
+	}
+	ToyAimRecord();
+	ToyCorpseFrame();
+	for (int i = 0; i < MAX_CLIENTS; i++) {
+		gentity_t *t = &g_entities[i];
+		int hit = level.toyFlameHitTime[i];
+		if (!hit)
+			continue;
+		if (!t->inuse || !t->client || t->health <= 0 || t->client->sess.sessionTeam != level.toyFlameTeam[i] || level.time - hit > TOY_BURN_MS + TOY_FLAME_GAP ||
+			level.intermissiontime || (level.toyBurnHealth[i] && t->health > level.toyBurnHealth[i])) { // healed: the fire is out
+			if (t->inuse && t->client && t->health <= 0 && !level.intermissiontime && t->client->sess.sessionTeam == level.toyFlameTeam[i] &&
+				level.time - hit <= TOY_BURN_MS + TOY_FLAME_GAP)
+				ToyCorpseIgnite(i); // died burning
+			G_ToyBurnClear(i);
+			continue;
+		}
+		int last = level.toyBurnTime[i] > hit ? level.toyBurnTime[i] : hit + TOY_FLAME_GAP;
+		if (level.time > hit + TOY_FLAME_GAP && level.time > last) { // out of the flame: burning
+			gentity_t *att = &g_entities[level.toyFlameAttacker[i]];
+			if (level.toyFlameAttacker[i] < MAX_CLIENTS && (!att->inuse || !att->client || att->client->pers.enterTime != level.toyFlameAttackerEnter[i]))
+				att = &g_entities[ENTITYNUM_WORLD]; // he left or changed teams: nobody's kill
+			vec3_t up = { 0, 0, 1 };
+			int end = hit + TOY_FLAME_GAP + TOY_BURN_MS;
+			int now = level.time < end ? level.time : end;
+			ToyFlameDamage(t, &level.toyBurnDmg[i], TOY_BURN_DPS, now - last, att, att, up);
+			level.toyBurnTime[i] = now;
+			if (!t->inuse || t->health <= 0)
+				continue;
+		}
+		level.toyBurnHealth[i] = t->health;
+		ToyFireSpread(i);
+		if (level.time >= level.toyBurnFxTime[i]) {
+			vec3_t ang = { -90, 0, 0 }, p;
+			VectorCopy(t->client->ps.origin, p);
+			p[2] += t->client->ps.viewheight - 24;
+			G_PlayEffectID(G_EffectIndex(TOY_BURN_FX), p, ang);
+			level.toyBurnFxTime[i] = level.time + TOY_BURN_FX_MS;
+		}
+	}
 }
 
 //---------------------------------
@@ -1029,7 +1659,7 @@ void pas_think( gentity_t *ent )
 		return;
 	}
 
-	if (level.siegeMap != SIEGEMAP_NAR && (ent->genericValue8+TURRET_LIFETIME) < (TICKFIX(Items) ? PAS_ThinkTime(ent) : level.time))
+	if (level.siegeMap != SIEGEMAP_NAR && level.siegeMap != SIEGEMAP_TOY && (ent->genericValue8+TURRET_LIFETIME) < (TICKFIX(Items) ? PAS_ThinkTime(ent) : level.time))
 	{
 		G_Sound( ent, CHAN_BODY, G_SoundIndex( "sound/chars/turret/shutdown.wav" ));
 		ent->s.bolt2 = ENTITYNUM_NONE;
@@ -1067,6 +1697,13 @@ void pas_think( gentity_t *ent )
 	if ( !ent->enemy )
 	{
 		pas_find_enemies( ent );
+	}
+
+	if ( ToyFlameSentry( ent ) )
+	{ // it turns every frame (G_ToyFlameFrame); a falling one thinks in a pause, and doesn't burn anyone then
+		if ( level.pause.state == PAUSE_NONE )
+			ToyFlameThink( ent, dt );
+		return;
 	}
 
 	if (ent->enemy)
@@ -1242,7 +1879,7 @@ void SP_PAS( gentity_t *base )
 		base->count = TURRET_AMMO_COUNT;
 	}
 
-	if (level.siegeMap == SIEGEMAP_NAR)
+	if (level.siegeMap == SIEGEMAP_NAR || level.siegeMap == SIEGEMAP_TOY)
 		base->count = 9999999;
 
 	base->s.bolt1 = 1; //This is a sort of hack to indicate that this model needs special turret things done to it
@@ -1341,6 +1978,10 @@ void ItemUse_Sentry( gentity_t *ent )
 	sentry->genericValue8 = level.time;
 
 	sentry->alliedTeam = ent->client->sess.sessionTeam;
+	sentry->toyFlame = g_gametype.integer == GT_SIEGE && ent - g_entities < MAX_CLIENTS && ent->client->siegeClass != -1 &&
+		bgSiegeClasses[ent->client->siegeClass].flameSentry ? qtrue : qfalse;
+	if (sentry->toyFlame)
+		sentry->health = TOY_FLAME_SENTRY_HP;
 
 	if (ent - g_entities >= 0 && ent - g_entities < MAX_CLIENTS) {
 		level.sentriesUsedThisLife[ent - g_entities]++;
@@ -1348,8 +1989,11 @@ void ItemUse_Sentry( gentity_t *ent )
 	}
 	ent->client->ps.fd.sentryDeployed = qfalse;
 
-	if (ent - g_entities >= 0 && ent - g_entities < MAX_CLIENTS && g_gametype.integer == GT_SIEGE && ent->client->siegeClass != -1 && bgSiegeClasses[ent->client->siegeClass].maxSentries > 0 && level.sentriesUsedThisLife[ent - g_entities] < bgSiegeClasses[ent->client->siegeClass].maxSentries)
+	if (ent - g_entities >= 0 && ent - g_entities < MAX_CLIENTS && g_gametype.integer == GT_SIEGE && ent->client->siegeClass != -1 && bgSiegeClasses[ent->client->siegeClass].maxSentries > 0 && level.sentriesUsedThisLife[ent - g_entities] < bgSiegeClasses[ent->client->siegeClass].maxSentries) {
 		ent->client->ps.stats[STAT_HOLDABLE_ITEMS] |= (1 << HI_SENTRY_GUN);
+		if (level.siegeMap == SIEGEMAP_TOY)
+			G_ToyKeepItem(ent, HI_SENTRY_GUN);
+	}
 
 	trap_LinkEntity(sentry);
 

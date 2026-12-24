@@ -3338,6 +3338,10 @@ typedef struct
 	int			ammotripmines;
 	int			ammodetpacks;
 	int			maxSentries;
+	int			maxShields;
+	qboolean	flameSentry;		// its sentries are flamethrowers (0 = stock sentry)
+	int			maxPerTeam;			// siege_toy: at most this many of the class on a team (0 = no limit)
+	int			forceHealAmount;	// what one force heal gives (0 = stock)
 	qboolean	dispenseHealthpaks;
 	qboolean	jetpackFreezeImmunity;
 	qboolean	audioMindTrick;

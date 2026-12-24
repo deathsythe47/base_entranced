@@ -2588,6 +2588,7 @@ void player_die( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int
 	if (self - g_entities >= 0 && self - g_entities < MAX_CLIENTS) {
 		level.siegeTopTimes[self - g_entities].hasDied = qtrue;
 		level.sentriesUsedThisLife[self - g_entities] = 0;
+		level.shieldsUsedThisLife[self - g_entities] = 0;
 	}
 
 	if (meansOfDeath == MOD_CRUSH && level.siegeMap == SIEGEMAP_CARGO && attacker &&
@@ -2900,6 +2901,8 @@ void player_die( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int
 			else
 				customObituary = CUSTOMOBITUARY_URBAN_DUMPSTERED;
 		}
+		else if (level.siegeMap == SIEGEMAP_TOY && inflictor && VALIDSTRING(inflictor->classname) && !Q_stricmp(inflictor->classname, "trigger_hurt"))
+			customObituary = inflictor->genericValue1;
 		if (g_fixFallingSounds.integer == 1)
 		{
 			G_EntitySound(self, CHAN_VOICE, G_SoundIndex("*falling1.wav"));
@@ -2936,7 +2939,10 @@ void player_die( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int
 		}
 	}
 
-	if (meansOfDeath == MOD_TRIGGER_HURT && level.siegeMap == SIEGEMAP_URBAN) {
+	if (level.toyFlameKill && meansOfDeath == MOD_SENTRY && level.siegeMap == SIEGEMAP_TOY) { // a flame sentry's flame or the burn after it
+		customObituary = attacker && attacker->client && attacker != self ? CUSTOMOBITUARY_TOY_BURNED : CUSTOMOBITUARY_TOY_BURNED_SELF;
+	}
+	else if (meansOfDeath == MOD_TRIGGER_HURT && level.siegeMap == SIEGEMAP_URBAN) {
 		if (!attacker || attacker == self || (VALIDSTRING(attacker->classname) && !Q_stricmp(attacker->classname, "trigger_hurt"))) {
 			if (self->client && self->client->ps.origin[1] >= 9800)
 				customObituary = CUSTOMOBITUARY_URBAN_BURNED_SELF;
@@ -2949,6 +2955,10 @@ void player_die( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int
 			else
 				customObituary = CUSTOMOBITUARY_URBAN_DUMPSTERED;
 		}
+	}
+	else if (meansOfDeath == MOD_TRIGGER_HURT && level.siegeMap == SIEGEMAP_TOY && inflictor && inflictor->genericValue1 &&
+		VALIDSTRING(inflictor->classname) && !Q_stricmp(inflictor->classname, "trigger_hurt")) {
+		customObituary = inflictor->genericValue1 + (!attacker || attacker == self || attacker == inflictor); // the _SELF one follows
 	}
 	else if (meansOfDeath == MOD_TRIGGER_HURT && level.siegeMap == SIEGEMAP_ANSION && self->client && self->client->ps.origin[2] >= 24) {
 		if (!attacker || attacker == self || (VALIDSTRING(attacker->classname) && !Q_stricmp(attacker->classname, "trigger_hurt")))
@@ -5096,15 +5106,20 @@ extern void charge_stick(gentity_t *self, gentity_t *other, trace_t *trace);
 // siege "rancornotarget" class key: rancors never pick this player as a target
 qboolean G_RancorIgnoresTarget( gentity_t *npc, gentity_t *ent )
 {
-	return (qboolean)( g_gametype.integer == GT_SIEGE && npc && npc->client && npc->client->NPC_class == CLASS_RANCOR &&
-		ent && ent->client && ent - g_entities < MAX_CLIENTS && ent->client->siegeClass != -1 &&
+	if ( !npc || !npc->client || npc->client->NPC_class != CLASS_RANCOR || !ent || !ent->client )
+		return qfalse;
+	if ( ent->client->noclip )	// noclip players, on every map
+		return qtrue;
+	if ( G_ToyRancorSafe( ent ) )
+		return qtrue;
+	return (qboolean)( g_gametype.integer == GT_SIEGE && ent - g_entities < MAX_CLIENTS && ent->client->siegeClass != -1 &&
 		bgSiegeClasses[ent->client->siegeClass].rancorNoTarget );
 }
 
-// g_korriRancorGod: the korriban/korri2 rancor is invulnerable
+// g_korriRancorGod: the korriban/korri2 rancor is invulnerable; the toy map's rancor always is
 qboolean G_IsKorriRancorGod(gentity_t *ent) {
-	return (qboolean)(g_korriRancorGod.integer && level.siegeMap == SIEGEMAP_KORRIBAN && ent && ent->client &&
-		ent->s.eType == ET_NPC && ent->client->NPC_class == CLASS_RANCOR);
+	return (qboolean)(((g_korriRancorGod.integer && level.siegeMap == SIEGEMAP_KORRIBAN) || level.siegeMap == SIEGEMAP_TOY) &&
+		ent && ent->client && ent->s.eType == ET_NPC && ent->client->NPC_class == CLASS_RANCOR);
 }
 
 // the ragnos coffin is untouchable until the scepter is delivered and the shield drops: no damage to it, and
@@ -5182,7 +5197,8 @@ void G_KorriCoffinGuard(void) {
 }
 
 // g_korriRancorBox: the korriban rancor never moves outside this region (no lower z bound; the top only matters
-// for judging enemies) and forgets enemies more than RANCORBOX_ENEMY_MARGIN units from it
+// for judging enemies) and forgets enemies more than RANCORBOX_ENEMY_MARGIN units from it. the toy map always
+// does the same with the box of its info_notnull "rancorbox" (mins/maxs keys, world coordinates; mins z unused)
 #define RANCORBOX_MINX	-2001.0f
 #define RANCORBOX_MAXX	17.0f
 #define RANCORBOX_MINY	12623.0f
@@ -5190,36 +5206,113 @@ void G_KorriCoffinGuard(void) {
 #define RANCORBOX_MAXZ	165.0f
 #define RANCORBOX_ENEMY_MARGIN	128.0f
 
+#define BOX_MINX	(level.siegeMap == SIEGEMAP_TOY ? level.toyRancorBoxMins[0] : RANCORBOX_MINX)
+#define BOX_MAXX	(level.siegeMap == SIEGEMAP_TOY ? level.toyRancorBoxMaxs[0] : RANCORBOX_MAXX)
+#define BOX_MINY	(level.siegeMap == SIEGEMAP_TOY ? level.toyRancorBoxMins[1] : RANCORBOX_MINY)
+#define BOX_MAXY	(level.siegeMap == SIEGEMAP_TOY ? level.toyRancorBoxMaxs[1] : RANCORBOX_MAXY)
+#define BOX_MAXZ	(level.siegeMap == SIEGEMAP_TOY ? level.toyRancorBoxMaxs[2] : RANCORBOX_MAXZ)
+
+// called while spawning every info_notnull; spawn keys are still readable here. "rancorsafe" (same keys) is a box
+// the rancor can't reach: whoever has his feet in it is neither a target nor hit. "rancorreach" is a gate too narrow
+// for it: whoever has his feet in one, it walks straight up to and swings at, or waits at the gate if he is too deep
+void G_RancorBoxFromEntity(gentity_t *ent) {
+	vec3_t mins, maxs;
+	int i;
+
+	if (level.siegeMap != SIEGEMAP_TOY || !ent || !VALIDSTRING(ent->targetname))
+		return;
+	const qboolean safe = !Q_stricmp(ent->targetname, "rancorsafe") ? qtrue : qfalse;
+	const qboolean reach = !Q_stricmp(ent->targetname, "rancorreach") ? qtrue : qfalse;
+	if (!safe && !reach && Q_stricmp(ent->targetname, "rancorbox"))
+		return;
+	if (!G_SpawnVector("mins", "", mins) || !G_SpawnVector("maxs", "", maxs))
+		return;
+	if (reach) {
+		if (level.numToyRancorReach >= MAX_TOY_RANCOR_SAFE) {
+			G_Printf("Too many rancorreach boxes (maximum %d)\n", MAX_TOY_RANCOR_SAFE);
+			return;
+		}
+		VectorCopy(mins, level.toyRancorReach[level.numToyRancorReach].mins);
+		VectorCopy(maxs, level.toyRancorReach[level.numToyRancorReach].maxs);
+		level.numToyRancorReach++;
+		return;
+	}
+	if (safe) {
+		if (level.numToyRancorSafe >= MAX_TOY_RANCOR_SAFE) {
+			G_Printf("Too many rancorsafe boxes (maximum %d)\n", MAX_TOY_RANCOR_SAFE);
+			return;
+		}
+		VectorCopy(mins, level.toyRancorSafe[level.numToyRancorSafe].mins);
+		VectorCopy(maxs, level.toyRancorSafe[level.numToyRancorSafe].maxs);
+		level.numToyRancorSafe++;
+		return;
+	}
+	for (i = 0; i < 3; i++) {
+		level.toyRancorBoxMins[i] = mins[i] < maxs[i] ? mins[i] : maxs[i];
+		level.toyRancorBoxMaxs[i] = mins[i] < maxs[i] ? maxs[i] : mins[i];
+	}
+	level.toyRancorBox = qtrue;
+}
+
+static qboolean G_ToyFeetInBox(gentity_t *ent, const float *mins, const float *maxs) {
+	const float *org = ent->r.currentOrigin;
+	const float feet = org[2] + ent->r.mins[2];
+	return (qboolean)(org[0] >= mins[0] && org[0] <= maxs[0] && org[1] >= mins[1] && org[1] <= maxs[1] && feet >= mins[2] && feet <= maxs[2]);
+}
+
+// standing (or hopping) where the toy map's rancor can't reach
+qboolean G_ToyRancorSafe(gentity_t *ent) {
+	if (level.siegeMap != SIEGEMAP_TOY || !ent || !ent->client)
+		return qfalse;
+	for (int i = 0; i < level.numToyRancorSafe; i++) {
+		if (G_ToyFeetInBox(ent, level.toyRancorSafe[i].mins, level.toyRancorSafe[i].maxs))
+			return qtrue;
+	}
+	return qfalse;
+}
+
+// standing in a gate too narrow for the toy map's rancor
+qboolean G_ToyRancorReach(gentity_t *ent) {
+	if (level.siegeMap != SIEGEMAP_TOY || !ent || !ent->client)
+		return qfalse;
+	for (int i = 0; i < level.numToyRancorReach; i++) {
+		if (G_ToyFeetInBox(ent, level.toyRancorReach[i].mins, level.toyRancorReach[i].maxs))
+			return qtrue;
+	}
+	return qfalse;
+}
+
 qboolean G_RancorBoxActive(gentity_t *ent) {
-	return (qboolean)(g_korriRancorBox.integer && level.siegeMap == SIEGEMAP_KORRIBAN && ent && ent->client &&
-		ent->s.eType == ET_NPC && ent->client->NPC_class == CLASS_RANCOR);
+	return (qboolean)(((g_korriRancorBox.integer && level.siegeMap == SIEGEMAP_KORRIBAN) ||
+		(level.siegeMap == SIEGEMAP_TOY && level.toyRancorBox)) &&
+		ent && ent->client && ent->s.eType == ET_NPC && ent->client->NPC_class == CLASS_RANCOR);
 }
 
 void G_RancorBoxLimits(float *mins, float *maxs) {
-	mins[0] = RANCORBOX_MINX; mins[1] = RANCORBOX_MINY;
-	maxs[0] = RANCORBOX_MAXX; maxs[1] = RANCORBOX_MAXY;
+	mins[0] = BOX_MINX; mins[1] = BOX_MINY;
+	maxs[0] = BOX_MAXX; maxs[1] = BOX_MAXY;
 }
 
 qboolean G_RancorBoxContainsXY(const vec3_t origin) {
-	return (qboolean)(origin[0] >= RANCORBOX_MINX && origin[0] <= RANCORBOX_MAXX &&
-		origin[1] >= RANCORBOX_MINY && origin[1] <= RANCORBOX_MAXY);
+	return (qboolean)(origin[0] >= BOX_MINX && origin[0] <= BOX_MAXX &&
+		origin[1] >= BOX_MINY && origin[1] <= BOX_MAXY);
 }
 
 // nearest point of the box (shrunk by inset) in x/y; z is left alone
 void G_RancorBoxClamp(const vec3_t in, float inset, vec3_t out) {
 	VectorCopy(in, out);
-	if (out[0] < RANCORBOX_MINX + inset) out[0] = RANCORBOX_MINX + inset;
-	if (out[0] > RANCORBOX_MAXX - inset) out[0] = RANCORBOX_MAXX - inset;
-	if (out[1] < RANCORBOX_MINY + inset) out[1] = RANCORBOX_MINY + inset;
-	if (out[1] > RANCORBOX_MAXY - inset) out[1] = RANCORBOX_MAXY - inset;
+	if (out[0] < BOX_MINX + inset) out[0] = BOX_MINX + inset;
+	if (out[0] > BOX_MAXX - inset) out[0] = BOX_MAXX - inset;
+	if (out[1] < BOX_MINY + inset) out[1] = BOX_MINY + inset;
+	if (out[1] > BOX_MAXY - inset) out[1] = BOX_MAXY - inset;
 }
 
-// distance to the box, which is open at the bottom and capped at RANCORBOX_MAXZ
+// distance to the box, which is open at the bottom and capped at the top
 float G_RancorBoxDist(const vec3_t origin) {
 	vec3_t nearest;
 	G_RancorBoxClamp(origin, 0.0f, nearest);
-	if (nearest[2] > RANCORBOX_MAXZ)
-		nearest[2] = RANCORBOX_MAXZ;
+	if (nearest[2] > BOX_MAXZ)
+		nearest[2] = BOX_MAXZ;
 	return Distance(origin, nearest);
 }
 
@@ -5558,7 +5651,7 @@ int G_Damage(gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 			return 0;
 		if (!g_intermissionKnockbackNPCs.integer)
 			return 0;
-		targ->NPC->stats.nodmgfrom = 0;
+		targ->NPC->stats.nodmgfrom = G_ToyEndFigure(targ) ? -1 : 0; // toy map ending figures: knockback only
 		targ->NPC->stats.specialKnockback = 0;
 		targ->alliedTeam = 0;
 	}
@@ -5922,6 +6015,8 @@ int G_Damage(gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 
 		attacker->client->saberThrowDamageTime[targ - g_entities] = level.time;
 		damage = Com_Clampi(1, SENTRY_HP, (int)ceilf((float)SENTRY_HP / (float)g_saberHitsToKillSentry.integer));
+		if (targ->toyFlame && attacker->client->sess.sessionTeam != targ->alliedTeam) // an enemy's saber, thrown or swung, kills a flame sentry
+			damage = targ->health > 0 ? targ->health : 1;
 	}
 
 	// guarantee sabers oneshot mines/detpacks (fix stupid low damage bug)
@@ -6175,7 +6270,8 @@ int G_Damage(gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 		}
 		else
 		{
-			VectorScale (dir, g_knockback.value * (float)knockback / mass, kvel);
+			// toy map ending figures fly at stock strength even where the server turned knockback down
+			VectorScale (dir, (G_ToyEndFigure(targ) ? 1000.0f : g_knockback.value) * (float)knockback / mass, kvel);
 		}
 		VectorAdd (targ->client->ps.velocity, kvel, targ->client->ps.velocity);
 

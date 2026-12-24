@@ -1068,6 +1068,24 @@ int Pickup_Team( gentity_t *ent, gentity_t *other ) {
 	return Team_TouchEnemyFlag( ent, other, team );
 }
 
+// the highest priority location box the player is in
+static enhancedLocation_t *Team_LocationBox( const gentity_t *ent ) {
+	const float *org = ent->r.currentOrigin;
+	int i;
+
+	for ( i = 0; i < level.locations.enhanced.numBoxes; i++ ) {
+		const locationBox_t *box = &level.locations.enhanced.boxes[i];
+		const float z = box->feet ? org[2] + ent->r.mins[2] : org[2];
+
+		if ( org[0] >= box->mins[0] && org[0] < box->maxs[0] && org[1] >= box->mins[1] && org[1] < box->maxs[1] &&
+			z >= box->mins[2] && z < box->maxs[2] ) {
+			return box->loc;
+		}
+	}
+
+	return NULL;
+}
+
 /*
 ===========
 Team_GetLocation
@@ -1088,34 +1106,36 @@ int Team_GetLocation( gentity_t *ent, char *locationBuffer, size_t locationBuffe
 
 	if ( level.locations.enhanced.numUnique ) {
 		// using enhanced locations
-		int		resultIndex = 0;
-		void	*nearest;
+		int					resultIndex = 0;
+		enhancedLocation_t	*loc = Team_LocationBox( ent );
 
-		// we should always have at most 1 result
-		nearest = kd_nearestf( level.locations.enhanced.lookupTree, origin );
+		if ( !loc ) {
+			// we should always have at most 1 result
+			void *nearest = kd_nearestf( level.locations.enhanced.lookupTree, origin );
 
-		if ( nearest && kd_res_size( nearest ) == 1 ) {
-			enhancedLocation_t *loc = ( enhancedLocation_t* )kd_res_item_data( nearest );
-
-			if ( loc ) {
-				if ( locationBuffer && ent->client ) {
-					// we aren't writing to configstrings here, so we can format the team dynamically
-					if ( loc->teamowner ) {
-						if ( ent->client->ps.persistant[PERS_TEAM] == loc->teamowner ) {
-							Com_sprintf( locationBuffer, locationBufferSize, "Our %s", loc->message );
-						} else {
-							Com_sprintf( locationBuffer, locationBufferSize, "Enemy %s", loc->message );
-						}
-					} else {
-						Q_strncpyz( locationBuffer, loc->message, locationBufferSize );
-					}
-				}
-
-				resultIndex = loc->cs_index;
+			if ( nearest && kd_res_size( nearest ) == 1 ) {
+				loc = ( enhancedLocation_t* )kd_res_item_data( nearest );
 			}
+
+			kd_res_free( nearest );
 		}
 
-		kd_res_free( nearest );
+		if ( loc ) {
+			if ( locationBuffer && ent->client ) {
+				// we aren't writing to configstrings here, so we can format the team dynamically
+				if ( loc->teamowner ) {
+					if ( ent->client->ps.persistant[PERS_TEAM] == loc->teamowner ) {
+						Com_sprintf( locationBuffer, locationBufferSize, "Our %s", loc->message );
+					} else {
+						Com_sprintf( locationBuffer, locationBufferSize, "Enemy %s", loc->message );
+					}
+				} else {
+					Q_strncpyz( locationBuffer, loc->message, locationBufferSize );
+				}
+			}
+
+			resultIndex = loc->cs_index;
+		}
 
 		return resultIndex;
 	} else if ( level.locations.legacy.num ) {
@@ -1549,6 +1569,50 @@ void TeamplayInfoMessage( gentity_t *ent ) {
 
 	trap_SendServerCommand( ent-g_entities, va("tinfo %i %s", cnt, string) );
 }
+// on maps with location boxes a team's overlay goes out as soon as one of its players enters another box, not only on the next
+// update. at most once per stock frame and team; a change that has to wait is still one on the next frame
+#define OVERLAY_EXTRA_GAP	50
+
+static void CheckLocationBoxChanges( void ) {
+	qboolean changed[TEAM_NUM_TEAMS] = { qfalse };
+	int i;
+
+	if ( !level.locations.enhanced.numBoxes )
+		return;
+
+	for ( i = 0; i < g_maxclients.integer; i++ ) {
+		gentity_t *ent = g_entities + i;
+		enhancedLocation_t *loc;
+
+		if ( !ent->inuse || !ent->client || ent->client->pers.connected != CON_CONNECTED )
+			continue;
+		const team_t team = ent->client->sess.sessionTeam;
+		if ( ( team != TEAM_RED && team != TEAM_BLUE ) ||
+			level.time - level.teamOverlayExtraTime[team] < OVERLAY_EXTRA_GAP )
+			continue;
+
+		loc = Team_LocationBox( ent );
+		if ( loc && loc->cs_index != ent->client->pers.teamState.location ) {
+			ent->client->pers.teamState.location = loc->cs_index;
+			changed[team] = qtrue;
+		}
+	}
+
+	for ( i = TEAM_RED; i <= TEAM_BLUE; i++ ) {
+		if ( changed[i] )
+			level.teamOverlayExtraTime[i] = level.time;
+	}
+
+	for ( i = 0; i < g_maxclients.integer; i++ ) {
+		gentity_t *ent = g_entities + i;
+
+		if ( !ent->inuse || !ent->client || ent->client->pers.connected != CON_CONNECTED || ent->client->isLagging )
+			continue;
+		const int team = ent->client->ps.persistant[PERS_TEAM];
+		if ( ( team == TEAM_RED || team == TEAM_BLUE ) && changed[team] )
+			TeamplayInfoMessage( ent );
+	}
+}
 
 void CheckTeamStatus(void) {
 	int i;
@@ -1595,6 +1659,9 @@ void CheckTeamStatus(void) {
 				TeamplayInfoMessage( ent );
 			}
 		}
+	}
+	else {
+		CheckLocationBoxChanges();
 	}
 }
 

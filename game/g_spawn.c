@@ -64,6 +64,8 @@ BG_field_t fields[] = {
 	{"healingsound", FOFS(healingsound), F_LSTRING},
 	{"healingrate", FOFS(healingrate), F_INT},
 	{"healingteam", FOFS(healingteam), F_INT },
+	{"healrange", FOFS(healrange), F_INT },
+	{"healsteps", FOFS(healsteps), F_INT },
 	{"ownername", FOFS(ownername), F_LSTRING},
 	{"origin", FOFS(s.origin), F_VECTOR},
 	{"model", FOFS(model), F_LSTRING},
@@ -817,6 +819,14 @@ void G_SpawnGEntityFromSpawnVars( qboolean inSubBSP ) {
 
 	G_SpawnInt( "notta", "0", &i );
 	if ( i ) {
+		G_FreeEntity( ent );
+		return;
+	}
+
+	// siege_toy v3: no armor generator by station 1 (the unit and its radar icon)
+	if (level.siegeMap == SIEGEMAP_TOY && level.toyVersion == 3 && VALIDSTRING(ent->classname) &&
+		fabs(ent->s.origin[0] - 2666) < 1 && fabs(ent->s.origin[1] - 4410) < 1 &&
+		(!Q_stricmp(ent->classname, "misc_shield_floor_unit") || !Q_stricmp(ent->classname, "info_siege_radaricon"))) {
 		G_FreeEntity( ent );
 		return;
 	}

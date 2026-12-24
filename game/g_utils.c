@@ -1261,6 +1261,13 @@ void G_FreeEntity( gentity_t *ed ) {
 
 	trap_UnlinkEntity (ed);		// unlink from world
 
+	if (ed->toyFlameAim > 0 && ed->toyFlameAim < MAX_GENTITIES) { // a flame sentry's aim helper goes with it
+		gentity_t *aim = &g_entities[ed->toyFlameAim];
+		ed->toyFlameAim = 0;
+		if (aim->inuse && aim->r.ownerNum == ed->s.number && aim->classname && !Q_stricmp(aim->classname, "flameSentryAim"))
+			G_FreeEntity(aim);
+	}
+
 	trap_ICARUS_FreeEnt( ed );	//ICARUS information must be added after this point
 
 	if ( ed->neverFree ) {
@@ -2060,7 +2067,7 @@ qboolean G_CanUseDispOn(gentity_t *ent, int dispType)
 	return qfalse;
 }
 
-void HealSomething(gentity_t *ent, gentity_t *target)
+static void HealSomething(gentity_t *ent, gentity_t *target, int max)
 {
 	int n;
 
@@ -2074,11 +2081,11 @@ void HealSomething(gentity_t *ent, gentity_t *target)
 	{ //do the actual heal
 		for (; n > 0; n--)
 		{
-			TICKPROBE("repair", target->s.number, Com_Clampi(0, target->maxHealth - target->health, 10));
+			TICKPROBE("repair", target->s.number, Com_Clampi(0, max - target->health, 10));
 			target->health += 10;
-			if (target->health > target->maxHealth)
+			if (target->health > max)
 			{ //don't go too high
-				target->health = target->maxHealth;
+				target->health = max;
 			}
 		}
 		if (!TICKFIX(Stations))
@@ -2136,6 +2143,15 @@ qboolean TryHeal(gentity_t *ent, gentity_t *target)
 		else if (target->lowestHealth <= (int)((((double)max) / 4) * 3))
 			max = (int)((((double)max) / 4) * 3);
 	}
+	else if (target->healsteps > 1) {
+		for (int i = 1; i < target->healsteps; i++) {
+			int step = (int)((double)target->maxHealth * i / target->healsteps);
+			if (target->lowestHealth <= step) {
+				max = step;
+				break;
+			}
+		}
+	}
 
 	if (g_gametype.integer == GT_SIEGE && ent->client->siegeClass != -1 &&
 		target && target->inuse && target->maxHealth && VALIDSTRING(target->healingclass) &&
@@ -2153,7 +2169,7 @@ qboolean TryHeal(gentity_t *ent, gentity_t *target)
 			}
 			if (i1 == i2)
 			{
-				HealSomething(ent, target);
+				HealSomething(ent, target, target->healsteps > 1 ? max : target->maxHealth);
 				return qtrue;
 			}
 			else
@@ -2172,7 +2188,7 @@ qboolean TryHeal(gentity_t *ent, gentity_t *target)
 			}
 			if (i1 == i2)
 			{
-				HealSomething(ent, target);
+				HealSomething(ent, target, target->healsteps > 1 ? max : target->maxHealth);
 				return qtrue;
 			}
 			else
@@ -2186,7 +2202,7 @@ qboolean TryHeal(gentity_t *ent, gentity_t *target)
 			{
 				return qfalse;
 			}
-			HealSomething(ent, target);
+			HealSomething(ent, target, target->healsteps > 1 ? max : target->maxHealth);
 			return qtrue;
 		}
 	}
@@ -2470,6 +2486,21 @@ qboolean G_UseRuns(qboolean generic)
 	return generic || TICKFIX(Stations) ? qtrue : qfalse;
 }
 
+// things with "healrange" can be healed from farther away than the use key reaches
+qboolean TryHealFromAfar(gentity_t *ent, vec3_t src, vec3_t fwd)
+{
+	trace_t trace;
+	vec3_t dest;
+	gentity_t *target;
+
+	VectorMA(src, 512, fwd, dest);
+	trap_Trace(&trace, src, vec3_origin, vec3_origin, dest, ent->s.number, MASK_OPAQUE | CONTENTS_SOLID | CONTENTS_BODY | CONTENTS_ITEM | CONTENTS_CORPSE);
+	if (trace.fraction == 1.0f || trace.entityNum >= ENTITYNUM_WORLD)
+		return qfalse;
+	target = &g_entities[trace.entityNum];
+	return target->healrange && trace.fraction * 512 <= target->healrange && TryHeal(ent, target) ? qtrue : qfalse;
+}
+
 /*
 generic is set on a use key tick (one-shot uses fire); without it only the continuous uses run
 (dispensers, passive heal, repair, converters), which carry their own gates
@@ -2563,6 +2594,8 @@ void TryUse( gentity_t *ent, qboolean generic )
 	//fixed bug when using client with slot 0, it skips needed part
 	if ( trace.fraction == 1.0f || trace.entityNum == ENTITYNUM_NONE)
 	{
+		if (TryHealFromAfar(ent, src, vf))
+			return;
 		goto tryJetPack;
 	}
 

@@ -6791,6 +6791,52 @@ static gentity_t *G_SaberThrowMineAhead(gentity_t *saberent, const vec3_t start,
 }
 
 /*
+g_fixStMines: a thrown saber that hits something breakable turns back while it still stands, so a mine planted right
+beside it (on the floor at a station's foot) is never reached. hit a planted mine or detpack within ST_MINE_NEAR_HIT of
+the hit point too, if a shot from the saber reaches it (through clip, never through solid)
+*/
+#define ST_MINE_NEAR_HIT 48.0f
+
+static void G_SaberThrowHitMineNear(gentity_t *saberent, gentity_t *victim, const vec3_t hitPoint)
+{
+	gentity_t *owner = saberent->r.ownerNum < MAX_CLIENTS ? &g_entities[saberent->r.ownerNum] : NULL;
+	gentity_t *best = NULL;
+	float bestDistSq = ST_MINE_NEAR_HIT * ST_MINE_NEAR_HIT;
+	vec3_t dir;
+	int i;
+
+	if (!g_fixStMines.integer || !owner || !owner->inuse || !owner->client)
+		return;
+	if (!victim || victim->client || victim->s.eType == ET_NPC || !victim->takedamage || victim->health <= 0 || G_IsPlantedMine(victim))
+		return;
+
+	for (i = MAX_CLIENTS; i < level.num_entities; i++)
+	{
+		gentity_t *ent = &g_entities[i];
+		float distSq;
+		trace_t los;
+
+		if (!G_IsPlantedMine(ent))
+			continue;
+		distSq = DistanceSquared(ent->r.currentOrigin, hitPoint);
+		if (distSq >= bestDistSq)
+			continue;
+		trap_Trace(&los, saberent->r.currentOrigin, NULL, NULL, ent->r.currentOrigin, saberent->s.number, MASK_SHOT);
+		if (los.fraction < 1.0f && los.entityNum != i)
+			continue;
+		best = ent;
+		bestDistSq = distSq;
+	}
+
+	if (!best)
+		return;
+	TICKPROBE("stmine_nearhit", best->s.number, sqrt(bestDistSq));
+	VectorSubtract(best->r.currentOrigin, saberent->r.currentOrigin, dir);
+	VectorNormalize(dir);
+	G_Damage(best, owner, owner, dir, best->r.currentOrigin, 5, 0, MOD_SABER);
+}
+
+/*
 "now" for a thrown saber's timers: carried, the scheduled time of its think when that think ran this frame (the
 outbound think is carried on a 100 ms grid, the return think on a 50 ms one), else level.time. a think armed at
 level.time runs a frame later and is timed by level.time
@@ -7131,6 +7177,9 @@ static GAME_INLINE qboolean CheckThrownSaberDamaged(gentity_t *saberent, gentity
 						ent->lastSaberBlockEventTick = level.framenum; // don't do it too rapidly
 					}
 				}
+
+				if (!returning && ent && ent->health > 0)
+					G_SaberThrowHitMineNear(saberent, ent, tr.endpos);
 
 				if (g_damageFixes.integer & DAMAGEFIXES_SABERTHROW_SABERISTS) {
 					if (!(ent && ent->health > 0)) { // target died; allow saber to keep going
@@ -10263,6 +10312,7 @@ nextStep:
 				// if the saber touched someone and they are still alive, return to owner
 				if (hitVictimNum >= 0 && g_entities[hitVictimNum].health > 0 && self->client->ps.saberInFlight && saberent->think != saberBackToOwner)
 				{
+					G_SaberThrowHitMineNear(saberent, &g_entities[hitVictimNum], hitOrigin);
 					thrownSaberTouch(saberent, saberent, NULL);
 					if (TICKFIX(Sabers))
 						saberent->nextthink = level.time; // the saber thinks later this frame, as stock

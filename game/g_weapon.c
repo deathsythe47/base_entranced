@@ -3570,7 +3570,12 @@ void charge_stick (gentity_t *self, gentity_t *other, trace_t *trace)
 {
 	gentity_t	*tent;
 
-	if ( other 
+	if (level.siegeMap == SIEGEMAP_TOY && other && (other->flags & FL_BBRUSH) && other->s.pos.trType == TR_SINE)
+	{// siege_toy: on a bobbing breakable (the duck) stick anywhere and ride it
+		self->target_ent = other;
+		self->s.groundEntityNum = other->s.number;
+	}
+	else if ( other 
 		&& (other->flags&FL_BBRUSH)
 		&& other->s.pos.trType == TR_STATIONARY
 		&& other->s.apos.trType == TR_STATIONARY )

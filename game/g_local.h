@@ -247,6 +247,12 @@ struct gentity_s {
 	int			healingrate; //set in quakeed
 	int			healingDebounce; //debounce for generic object healing shiz
 	int			healingteam;
+	int			healrange; // can be healed from this far away, for things out of arm's reach
+	int			healsteps; // can be healed only up to the next 1/healsteps of its health above the lowest it has had
+	int			returnHack; // toy map siege item: ms of offense hack at its spot that sends it back there while it lies dropped
+	int			returnRange; // toy map siege item: how far from its spot that hack reaches
+	char		*waitFor; // toy map target_push: does nothing while a func_breakable with this targetname is left
+	char		*itemName; // toy map siege item: announced as "<name> stolen/dropped/returned!"
 	int			specialIconTreatment;
 	int			forcedClass;
 	int			forcedClassTime;
@@ -443,6 +449,11 @@ struct gentity_s {
 
 	qboolean	isSaberEntity;
 	qboolean	isExplosiveSentry;
+	qboolean	toyFlame; // a sentry placed by a flamesentry class: a flamethrower
+	int			toyFlameAim; // its helper entity the client's turret head turns toward (0 none)
+	qboolean	toyFlameFiring; // its last think flamed
+	float		toyFlameFxAng[2]; // pitch and yaw of its last stream effect
+	int			toyFlameFxTime; // when it played
 
 	int			damageRedirect; //if entity takes damage, redirect to..
 	int			damageRedirectTo; //this entity number
@@ -712,6 +723,12 @@ enum {
 enum {
 	CUSTOMOBITUARY_ANSION_POISONED = CUSTOMOBITUARY_MAPSPECIFIC_START,
 	CUSTOMOBITUARY_ANSION_POISONED_SELF
+};
+enum {
+	CUSTOMOBITUARY_TOY_DROWNED = CUSTOMOBITUARY_MAPSPECIFIC_START,
+	CUSTOMOBITUARY_TOY_DROWNED_SELF,
+	CUSTOMOBITUARY_TOY_BURNED,
+	CUSTOMOBITUARY_TOY_BURNED_SELF
 };
 
 // client data that stays across multiple levels or tournament restarts
@@ -1406,6 +1423,9 @@ struct gclient_s {
 
 	int immuneFromDamageUntil;
 
+	int padLaunchTime, padLaunchEnd; // toy map launch pad flight
+	float padGravity; // gravity during it, going up
+
 	// tick state: carried deadlines and residuals, per life (cleared by the spawn memset)
 	double lightningDmgResidual; // lightning damage owed below one point
 	int saberLockTick;
@@ -1609,6 +1629,7 @@ typedef struct {
 } CaptureRecordsContext;
 
 #define MAX_LOCATION_CHARS 32
+#define MAX_TOY_RANCOR_SAFE 8
 
 typedef struct {
 	char	message[MAX_LOCATION_CHARS];
@@ -1623,6 +1644,15 @@ typedef struct {
 	int		cs_index;
 } enhancedLocation_t;
 
+// an info_b_e_location with box keys: it names everybody inside the box
+#define MAX_LOCATION_BOXES	256
+typedef struct {
+	enhancedLocation_t	*loc;
+	vec3_t				mins, maxs;
+	int					priority;
+	qboolean			feet; // tests the bottom of the player instead of his origin
+} locationBox_t;
+
 typedef struct {
 	int class;
 	int team;
@@ -1636,6 +1666,7 @@ typedef struct {
 	char		start[MAX_SIEGEHELP_TARGETNAMES][64];
 	char		end[MAX_SIEGEHELP_TARGETNAMES][64];
 	char		item[64];
+	char		itemDropped[64]; // shown only while this item lies dropped away from its spot
 	int			origin[3];
 	int			constraints[3][2];
 	qboolean	constrained[3][2];
@@ -1657,7 +1688,8 @@ typedef enum {
 	SIEGEMAP_BESPIN,
 	SIEGEMAP_ANSION,
 	SIEGEMAP_IMPERIAL,
-	SIEGEMAP_DUEL
+	SIEGEMAP_DUEL,
+	SIEGEMAP_TOY
 } siegeMap_t;
 
 // check this many milliseconds into the game (not including siege countdown) whether or not the pug is live
@@ -1761,6 +1793,18 @@ typedef struct {
 } obitResendClient_t;
 
 typedef struct {
+	int playerClass; // siegePlayerClassFlags_t when the round ended
+	gentity_t *ent, *spot; // the figure, and where the map puts it
+	gentity_t *treat; // what it turns to
+	gentity_t *from, *to; // the leg of the path it runs on
+	float legDist, side; // distance run when that leg began, distance left of the path
+	int anim, tauntNum;
+	vec3_t poseVel; // the velocity last posed; anything G_Damage added on top is knockback
+	vec3_t knockOfs, knockVel; // knocked this far off the pose, moving at this
+	int knockTime;
+} toyEndFigure_t;
+
+typedef struct {
 	struct gclient_s	*clients;		// [maxclients]
 
 	struct gentity_s	*gentities;
@@ -1833,6 +1877,7 @@ typedef struct {
 	int			teamScores[TEAM_NUM_TEAMS];
 	int			lastTeamLocationTime;		// last time of client team location update
 	int			teamOverlayDeadline;		// carried send deadline for the team overlay
+	int			teamOverlayExtraTime[TEAM_NUM_TEAMS];	// last overlay sent early because somebody changed location
 
 	qboolean	newSession;				// don't use any old session data, because
 										// we changed gametype
@@ -1866,6 +1911,7 @@ typedef struct {
 	} canShield[3];
 	int			sentriesDeployed[MAX_CLIENTS];
 	int			sentriesUsedThisLife[MAX_CLIENTS];
+	int			shieldsUsedThisLife[MAX_CLIENTS];
 	int			shieldSpamAllowed;
 	list_t		fuckVoteList;
 	list_t		goVoteList;
@@ -2053,6 +2099,8 @@ typedef struct {
 			int numTotal; // how many entities were parsed in total, duplicates included
 			enhancedLocation_t data[MAX_LOCATIONS];
 			void *lookupTree; // k-d tree for fast lookup, multiple nodes may point to the same data[n]
+			int numBoxes;
+			locationBox_t boxes[MAX_LOCATION_BOXES]; // highest priority first
 		} enhanced;
 
 		qboolean linked;
@@ -2105,7 +2153,78 @@ typedef struct {
 	obitResendRecord_t obitResend[OBITRESEND_RING];
 	int obitResendNext;
 	obitResendClient_t obitResendClient[MAX_CLIENTS];
+
+	qboolean toyRancorBox; // the toy map's info_notnull "rancorbox" was found
+	qboolean toyRancorSaved; // toyRancorSpawner holds the toy map's rancor spawner as it was when it spawned the first rancor
+	gentity_t toyRancorSpawner;
+	int toyRancorGoneTime, toyRancorCheckTime; // when the live rancor was first missed; the next check
+	char toySpawnGroup[32][MAX_QPATH]; // the toy map keeps TOY_SPAWNS_PER_GROUP spawn points of each targetname (entity slots)
+	int toySpawnGroupCount[32];
+	qboolean toyTrimDone;
+	vec3_t toyRancorBoxMins, toyRancorBoxMaxs;
+	struct {
+		vec3_t mins, maxs;
+	} toyRancorSafe[MAX_TOY_RANCOR_SAFE]; // boxes the toy map's rancor leaves alone
+	int numToyRancorSafe;
+	struct {
+		vec3_t mins, maxs;
+	} toyRancorReach[MAX_TOY_RANCOR_SAFE]; // gates too narrow for the toy map's rancor: it walks straight up to whoever is in one
+	int numToyRancorReach;
+	int toyHearSpeakers[4], numToyHearSpeakers; // toy map speakers heard only inside their hearmins/hearmaxs box
+	int toyClassMax[TEAM_NUM_TEAMS][SPC_MAX]; // toy map: the class files' maxperteam (0 = no limit)
+	qboolean toyClassMaxRead;
+	int toyReturnItems[4], numToyReturnItems; // toy map siege items with a return hack at their spot
+	toyEndFigure_t toyEnd[MAX_CLIENTS]; // toy map ending: the offense players' action figures
+	int numToyEnd;
+	qboolean toyV2; // a toy map after v1 (v1 is live as it was)
+	qboolean toyV3; // siege_toy_v3 and later: round 26 behavior (v2 is live as it was)
+	int toyVersion; // the N of siege_toy_vN
+	int toyStaleSel[MAX_CLIENTS], toyStaleSelTime[MAX_CLIENTS]; // the item a client may latch after a use that kept its item selected
+	qboolean toyStaleSelArmed[MAX_CLIENTS];
+	int toyFlameHitTime[MAX_CLIENTS]; // flame sentry: last time the flame hit each player, 0 never
+	int toyFlameTeam[MAX_CLIENTS]; // the team he was on when it hit him
+	qboolean toyFlameKill; // set while flame sentry damage is dealt, for its obituary
+	qboolean flameSentryClasses; // a loaded class has flamesentry
+	int toyFlameAttacker[MAX_CLIENTS], toyBurnTime[MAX_CLIENTS], toyBurnFxTime[MAX_CLIENTS];
+	int toyFlameAttackerEnter[MAX_CLIENTS]; // the attacker's pers.enterTime then: a different player in his slot gets no credit
+	float toyFlameDmg[MAX_CLIENTS], toyBurnDmg[MAX_CLIENTS]; // damage owed, below one point
+	int toyBurnHealth[MAX_CLIENTS]; // his health when the burn last looked; more now means he was healed, which puts it out
+	unsigned int toyFireChain[MAX_CLIENTS]; // the players this one's fire has passed through (bit per client); it never spreads to them
+	// the corpse of a player who died burning burns on for TOY_BURN_MS: his slot while he lies dead, then the body copied at respawn
+	int toyCorpseUntil[MAX_CLIENTS], toyCorpseEnt[MAX_CLIENTS], toyCorpseFxTime[MAX_CLIENTS];
+	int toyCorpseTeam[MAX_CLIENTS], toyCorpseAttacker[MAX_CLIENTS], toyCorpseAttackerEnter[MAX_CLIENTS];
+	unsigned int toyCorpseChain[MAX_CLIENTS];
 } level_locals_t;
+
+//
+// on the way down the launch pad's gravity is this much of it, so nobody lands hard
+#define PAD_FALLGRAVITY	0.45f
+
+// g_items.c
+qboolean G_HasMoreShields(gentity_t *ent);
+void G_ToyKeepItem(gentity_t *ent, int tag);
+void G_ToyFilterInvensel(gentity_t *ent);
+void G_ToySpawnInShield(gentity_t *ent);
+void G_ToyBurnFrame(void);
+void G_ToyFlameFrame(void);
+void G_ToyFlamePrecache(void);
+void G_ToyBurnClear(int clientNum);
+void G_ToyCorpseBody(gentity_t *ent, gentity_t *body);
+void G_ToyAimClear(int clientNum);
+
+// g_toyend.c
+//
+void G_ToyEndCapture(void);
+int G_ToyClassLimit(int team, int classType, int limit);
+void G_ToyItemReturnHack(gentity_t *ent);
+qboolean G_ToyInReturnZone(gentity_t *player, gentity_t *item);
+qboolean G_SiegeItemDroppedByName(const char *name);
+qboolean G_ToyEndForced(void);
+qboolean G_ToyEndTied(void);
+void G_ToyEndSpawn(int winningTeam);
+void G_ToyEndFrame(void);
+qboolean G_ToyEndFigure(gentity_t *ent);
+qboolean G_ToyRancorFrozen(gentity_t *ent);
 
 //
 // g_accounts.c
@@ -2193,6 +2312,7 @@ typedef struct {
 //
 #define TURRET_LIFETIME 60000
 #define SENTRY_HP	(50)
+#define TOY_FLAME_SENTRY_HP	(25) // a flame sentry (class key flamesentry)
 void ItemUse_Binoculars(gentity_t *ent);
 void ItemUse_Shield(gentity_t *ent);
 void ItemUse_Sentry(gentity_t *ent);
@@ -2855,10 +2975,13 @@ float G_RancorBoxDist(const vec3_t origin);
 qboolean G_RancorBoxEnemyAllowed(const vec3_t origin);
 void G_RancorBoxClamp(const vec3_t in, float inset, vec3_t out);
 void G_RancorBoxLimits(float *mins, float *maxs);
+void G_RancorBoxFromEntity(gentity_t *ent);
 void G_MakeUrbanWitnessVulnerable(gentity_t *ent);
 void G_KorriCoffinGuard(void);
 void DetPackBlow(gentity_t *self);
 qboolean G_RancorIgnoresTarget(gentity_t *npc, gentity_t *ent);
+qboolean G_ToyRancorSafe(gentity_t *ent);
+qboolean G_ToyRancorReach(gentity_t *ent);
 
 typedef enum {
 	NMTAUNT_ANGER1 = 100, //gloat

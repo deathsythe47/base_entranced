@@ -1233,6 +1233,13 @@ gentity_t *NPC_Spawn_Do( gentity_t *client_ent, gentity_t *ent )
 		ent->s.origin[2] = -200.0f;
 	}
 
+	// the toy map respawns its rancor from a copy of its spawner (the spawner itself is freed below)
+	if ( level.siegeMap == SIEGEMAP_TOY && !level.toyRancorSaved && VALIDSTRING( ent->NPC_type ) && !Q_stricmp( ent->NPC_type, "rancor" ) )
+	{
+		level.toyRancorSpawner = *ent;
+		level.toyRancorSaved = qtrue;
+	}
+
 	//Test for drop to floor
 	if ( ent->spawnflags & NSF_DROP_TO_FLOOR )
 	{

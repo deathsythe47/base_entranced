@@ -32,6 +32,38 @@ void SP_info_camp( gentity_t *self ) {
 	G_SetOrigin( self, self->s.origin );
 }
 
+static void AddLocationBox( const gentity_t *self, enhancedLocation_t *loc ) {
+	static const char *keys[2][3] = { { "min_x", "min_y", "min_z" }, { "max_x", "max_y", "max_z" } };
+	locationBox_t box;
+	qboolean found = qfalse;
+	int i, j;
+
+	memset( &box, 0, sizeof( box ) );
+	for ( i = 0; i < 3; ++i ) {
+		found |= G_SpawnFloat( keys[0][i], "-999999", &box.mins[i] );
+		found |= G_SpawnFloat( keys[1][i], "999999", &box.maxs[i] );
+	}
+	if ( !found ) {
+		return;
+	}
+
+	if ( level.locations.enhanced.numBoxes >= MAX_LOCATION_BOXES ) {
+		G_Printf( "Maximum info_b_e_location boxes hit (%d)! %s at %s is only a point.\n", MAX_LOCATION_BOXES, loc->message, vtos( self->s.origin ) );
+		return;
+	}
+
+	box.loc = loc;
+	G_SpawnInt( "priority", "0", &box.priority );
+	G_SpawnInt( "feet", "0", &i );
+	box.feet = i ? qtrue : qfalse;
+
+	// highest priority first, the map's order among equals
+	for ( j = level.locations.enhanced.numBoxes++; j > 0 && level.locations.enhanced.boxes[j - 1].priority < box.priority; --j ) {
+		level.locations.enhanced.boxes[j] = level.locations.enhanced.boxes[j - 1];
+	}
+	level.locations.enhanced.boxes[j] = box;
+}
+
 /*QUAKED info_b_e_location
 Set "message" to the name of this location. Colors are stripped. $R and $B
 will be replaced by the relative team at runtime ("Enemy" or "Our").
@@ -39,6 +71,12 @@ will be replaced by the relative team at runtime ("Enemy" or "Our").
 If at least one entity of this type is present, the entire target_location
 system is replaced by this set of entities for team overlay, localized chat
 and $L chat tokens.
+
+By default a player is at the nearest one. With any of "min_x", "min_y", "min_z",
+"max_x", "max_y" and "max_z" (world coordinates; a missing one is open) it is a box,
+and everybody inside is there, whatever is nearest.
+"priority"	the highest wins where boxes overlap (default 0)
+"feet"		1 = tests the player's feet instead of his origin
 */
 void SP_info_b_e_location( gentity_t *self ) {
 	static qboolean didwarn = qfalse;
@@ -83,6 +121,7 @@ void SP_info_b_e_location( gentity_t *self ) {
 	// add the location to the k-d tree, and point to the corresponding handle
 	kd_insertf( level.locations.enhanced.lookupTree, self->s.origin, loc );
 	level.locations.enhanced.numTotal++;
+	AddLocationBox( self, loc );
 
 	G_FreeEntity( self );
 }
@@ -101,6 +140,9 @@ target_position does the same thing
 */
 void SP_info_notnull( gentity_t *self ){
 	G_SetOrigin( self, self->s.origin );
+	G_RancorBoxFromEntity( self );
+	if ( level.siegeMap == SIEGEMAP_TOY && VALIDSTRING( self->targetname ) && !Q_stricmpn( self->targetname, "rancor", 6 ) )
+		G_FreeEntity( self ); // only read at spawn
 }
 
 

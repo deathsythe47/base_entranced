@@ -1901,6 +1901,23 @@ int G_TeamForSiegeClass(const char *clName)
 	return 0;
 }
 
+// siege_toy: the maxperteam of that team's class of this type, or the cvar limit if that is lower (0 = no limit)
+int G_ToyClassLimit(int team, int classType, int limit) {
+	if (level.siegeMap != SIEGEMAP_TOY || g_gametype.integer != GT_SIEGE || team < 0 || team >= TEAM_NUM_TEAMS || classType < 0 || classType >= SPC_MAX)
+		return limit;
+	if (!level.toyClassMaxRead) {
+		level.toyClassMaxRead = qtrue;
+		for (int i = 0; i < bgNumSiegeClasses; i++) {
+			siegeClass_t *scl = &bgSiegeClasses[i];
+			int t = G_TeamForSiegeClass(scl->name);
+			if (scl->maxPerTeam > 0 && t > 0 && t < TEAM_NUM_TEAMS && scl->playerClass >= 0 && scl->playerClass < SPC_MAX)
+				level.toyClassMax[t][scl->playerClass] = scl->maxPerTeam;
+		}
+	}
+	int m = level.toyClassMax[team][classType];
+	return m > 0 && (limit <= 0 || m < limit) ? m : limit;
+}
+
 // if the proposed class change would not violate any limits, returns 0
 // else, returns the limit of the class
 // can optionally write the current number of the class if currentOut is specified
@@ -1946,6 +1963,7 @@ int G_WouldExceedClassLimit(int team, int classType, qboolean hypothetical, int 
 	else
 		return 0;
 
+	limit = G_ToyClassLimit(team, classType, limit);
 	if (limit <= 0)
 		return 0;
 
@@ -8314,6 +8332,8 @@ static char *GenerateSiegeClassDescription(siegeClass_t *scl) {
 			AddDesc(va(", ^2%d Sentries^7", scl->maxSentries));
 		else
 			AddDesc(", ^2Sentry^7");
+		if (scl->flameSentry)
+			AddDesc(", ^3Flamethrower sentry^7");
 	}
 
 	for (powerup_t pw = PW_QUAD; pw < PW_NUM_POWERUPS; pw++) {
@@ -9003,6 +9023,7 @@ void Cmd_UseDispenser_f(gentity_t *ent) {
 
 #if 1
 extern qboolean TryHeal(gentity_t *ent, gentity_t *target);
+extern qboolean TryHealFromAfar(gentity_t *ent, vec3_t src, vec3_t fwd);
 void Cmd_UseHealing_f(gentity_t *ent) {
 	if (g_gametype.integer != GT_SIEGE || !ent || !ent->client || !ent->inuse || ent->client->sess.sessionTeam == TEAM_SPECTATOR || ent->health <= 0 || ent->client->tempSpectate > level.time)
 		return;
@@ -9029,6 +9050,7 @@ void Cmd_UseHealing_f(gentity_t *ent) {
 	//fixed bug when using client with slot 0, it skips needed part
 	if (trace.fraction == 1.0f || trace.entityNum == ENTITYNUM_NONE)
 	{
+		TryHealFromAfar(ent, src, vf);
 		return;
 	}
 

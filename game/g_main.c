@@ -2417,6 +2417,13 @@ static void InitializeMapName(void) {
 	} else if (stristr(level.mapname, "siege_imperial")){
 		level.siegeMap = SIEGEMAP_IMPERIAL;
 		level.numSiegeObjectivesOnMapCombined = 5;
+	} else if (stristr(level.mapname, "siege_toy")) {
+		level.siegeMap = SIEGEMAP_TOY;
+		level.toyV2 = !stristr(level.mapname, "siege_toy_v1");
+		const char *toyVer = stristr(level.mapname, "siege_toy_v");
+		level.toyVersion = toyVer ? atoi(toyVer + 11) : 0;
+		level.toyV3 = level.toyVersion >= 3 ? qtrue : qfalse;
+		level.numSiegeObjectivesOnMapCombined = 7;
 	} else if (stristr(level.mapname, "duel")) {
 		level.siegeMap = SIEGEMAP_DUEL;
 	} else {
@@ -3779,6 +3786,7 @@ void MoveClientToIntermission( gentity_t *ent ) {
 	VectorCopy( level.intermission_origin, ent->client->ps.origin );
 	VectorCopy (level.intermission_angle, ent->client->ps.viewangles);
 	ent->client->ps.pm_type = PM_INTERMISSION;
+	ent->client->ps.groundEntityNum = ENTITYNUM_NONE;	// or the client's view rides the mover it stood on
 
 	// clean up powerup info
 	memset( ent->client->ps.powerups, 0, sizeof(ent->client->ps.powerups) );
@@ -3814,20 +3822,30 @@ void FindIntermissionPoint( void ) {
 		&& level.intermissiontime <= level.time
 		&& gSiegeRoundEnded )
 	{
-	   	if (gSiegeRoundWinningTeam == SIEGETEAM_TEAM1)
+		const qboolean tied = G_ToyEndTied();
+		// toy map: a spectator spawning during the intermission comes through here too, and must not start the ending again
+		static int toyEndStarted = -1;
+		const qboolean fire = level.siegeMap != SIEGEMAP_TOY || toyEndStarted != level.intermissiontime;
+		toyEndStarted = level.intermissiontime;
+
+	   	if (gSiegeRoundWinningTeam == SIEGETEAM_TEAM1 && !tied)
 		{
 			ent = G_Find (NULL, FOFS(classname), "info_player_intermission_red");
-			if ( ent && ent->target2 ) 
+			if ( ent && ent->target2 && fire ) 
 			{
 				G_UseTargets2( ent, ent, ent->target2 );
 			}
 		}
-	   	else if (gSiegeRoundWinningTeam == SIEGETEAM_TEAM2)
+	   	else if (gSiegeRoundWinningTeam == SIEGETEAM_TEAM2 || tied)
 		{
 			ent = G_Find (NULL, FOFS(classname), "info_player_intermission_blue");
-			if ( ent && ent->target2 ) 
+			if ( ent && ent->target2 && fire ) 
 			{
 				G_UseTargets2( ent, ent, ent->target2 );
+			}
+			if ( ent && ent->target3 && fire && level.siegeMap == SIEGEMAP_TOY && !tied )
+			{
+				G_UseTargets2( ent, ent, ent->target3 );
 			}
 		}
 	}
@@ -3924,6 +3942,9 @@ void BeginIntermission(void) {
 		}
 		MoveClientToIntermission(client);
 	}
+
+	if (gSiegeRoundEnded)
+		G_ToyEndSpawn(gSiegeRoundWinningTeam);
 
 	// send the current scoring to all clients
 	SendScoreboardMessageToAllClients();
@@ -6223,6 +6244,11 @@ void InitializeSiegeHelpMessages(void) {
 		if (item && cJSON_IsString(item) && VALIDSTRING(item->valuestring))
 			Q_strncpyz(help->item, item->valuestring, sizeof(help->item));
 
+		// shown only while that item lies dropped (its targetname or goaltarget)
+		cJSON *itemDropped = cJSON_GetObjectItem(thisMessageInArray, "itemdropped");
+		if (itemDropped && cJSON_IsString(itemDropped) && VALIDSTRING(itemDropped->valuestring))
+			Q_strncpyz(help->itemDropped, itemDropped->valuestring, sizeof(help->itemDropped));
+
 		cJSON *redMsg = cJSON_GetObjectItem(thisMessageInArray, "redMsg");
 		if (redMsg && cJSON_IsString(redMsg) && VALIDSTRING(redMsg->valuestring)) {
 			Q_strncpyz(help->redMsg, redMsg->valuestring, sizeof(help->redMsg));
@@ -6309,6 +6335,8 @@ static void GetSiegeHelpMessages(char *redOut, size_t redOutSize, char *blueOut,
 			if (help->ended || !help->started)
 				continue;
 			if (help->forceHideItem)
+				continue;
+			if (help->itemDropped[0] && !G_SiegeItemDroppedByName(help->itemDropped))
 				continue;
 			assert(help->redMsg[0] || help->blueMsg[0]);
 
@@ -7083,8 +7111,12 @@ static void CheckNewmodSiegeClassLimits(void) {
 	}
 	else {
 		Q_strncpyz(newString, va("oa=%d oh=%d od=%d ot=%d os=%d oj=%d da=%d dh=%d dd=%d dt=%d ds=%d dj=%d",
-			oAssaultLimit.integer, oHWLimit.integer, oDemoLimit.integer, oTechLimit.integer, oScoutLimit.integer, oJediLimit.integer,
-			dAssaultLimit.integer, dHWLimit.integer, dDemoLimit.integer, dTechLimit.integer, dScoutLimit.integer, dJediLimit.integer),
+			G_ToyClassLimit(TEAM_RED, SPC_INFANTRY, oAssaultLimit.integer), G_ToyClassLimit(TEAM_RED, SPC_HEAVY_WEAPONS, oHWLimit.integer),
+			G_ToyClassLimit(TEAM_RED, SPC_DEMOLITIONIST, oDemoLimit.integer), G_ToyClassLimit(TEAM_RED, SPC_SUPPORT, oTechLimit.integer),
+			G_ToyClassLimit(TEAM_RED, SPC_VANGUARD, oScoutLimit.integer), G_ToyClassLimit(TEAM_RED, SPC_JEDI, oJediLimit.integer),
+			G_ToyClassLimit(TEAM_BLUE, SPC_INFANTRY, dAssaultLimit.integer), G_ToyClassLimit(TEAM_BLUE, SPC_HEAVY_WEAPONS, dHWLimit.integer),
+			G_ToyClassLimit(TEAM_BLUE, SPC_DEMOLITIONIST, dDemoLimit.integer), G_ToyClassLimit(TEAM_BLUE, SPC_SUPPORT, dTechLimit.integer),
+			G_ToyClassLimit(TEAM_BLUE, SPC_VANGUARD, dScoutLimit.integer), G_ToyClassLimit(TEAM_BLUE, SPC_JEDI, dJediLimit.integer)),
 			sizeof(newString));
 	}
 
@@ -7268,6 +7300,85 @@ static int SiegeEDataRate(gentity_t *ent, int updateRate) {
 		return updateRate < 100 ? updateRate : 100; // faster if you are actively healing someone
 	}
 	return updateRate;
+}
+
+// the toy map is close to the entity limit: once the pushers have aimed, the target_positions only they use are freed
+static void G_ToyTrimEntities(void) {
+	int i, j, freed = 0;
+
+	if (level.toyTrimDone || level.siegeMap != SIEGEMAP_TOY || level.time - level.startTime < 3000)
+		return;
+	level.toyTrimDone = qtrue;
+	for (i = MAX_CLIENTS; i < level.num_entities; i++) {
+		gentity_t *pos = &g_entities[i];
+		qboolean needed = qfalse;
+		if (!pos->inuse || !VALIDSTRING(pos->classname) || Q_stricmp(pos->classname, "target_position") || !VALIDSTRING(pos->targetname))
+			continue;
+		for (j = MAX_CLIENTS; j < level.num_entities && !needed; j++) {
+			gentity_t *o = &g_entities[j];
+			if (!o->inuse || o == pos)
+				continue;
+			if ((VALIDSTRING(o->target) && !Q_stricmp(o->target, pos->targetname)) || (VALIDSTRING(o->target2) && !Q_stricmp(o->target2, pos->targetname))) {
+				if (!VALIDSTRING(o->classname) || (Q_stricmp(o->classname, "target_push") && Q_stricmp(o->classname, "trigger_push")))
+					needed = qtrue;
+			}
+		}
+		if (!needed) {
+			G_FreeEntity(pos);
+			freed++;
+		}
+	}
+	for (i = MAX_CLIENTS, j = 0; i < level.num_entities; i++)
+		j += g_entities[i].inuse;
+	G_LogPrintf("toy map: freed %d used-up target_position entities; %d non-client entities in use (%d slots in all)\n", freed, j, MAX_GENTITIES);
+}
+
+// the toy map's rancor doesn't move or turn at all before the kitchen objective (5), so the yard always looks the same
+qboolean G_ToyRancorFrozen(gentity_t *ent) {
+	return level.toyV3 && g_gametype.integer == GT_SIEGE && ent->client && ent->client->NPC_class == CLASS_RANCOR &&
+		!level.objIsComplete[4] && !level.intermissiontime ? qtrue : qfalse;
+}
+
+// the toy map's rancor can't be hurt, but if it is ever gone (killed some other way, or removed), a new one spawns at the
+// original spot TOY_RANCOR_RESPAWN_MS later; a blocked spot is tried again each check
+extern gentity_t *NPC_Spawn_Do(gentity_t *client_ent, gentity_t *ent);
+#define TOY_RANCOR_RESPAWN_MS	3000
+#define TOY_RANCOR_CHECK_MS		1000
+static void G_ToyRancorRespawn(void) {
+	int i, num;
+	gentity_t *sp;
+
+	if (level.siegeMap != SIEGEMAP_TOY || !level.toyRancorSaved || level.intermissiontime || level.intermissionQueued ||
+		level.time < level.toyRancorCheckTime)
+		return;
+	level.toyRancorCheckTime = level.time + TOY_RANCOR_CHECK_MS;
+	for (i = MAX_CLIENTS; i < level.num_entities; i++) {
+		gentity_t *e = &g_entities[i];
+		if (e->inuse && e->client && e->s.eType == ET_NPC && e->client->NPC_class == CLASS_RANCOR && e->health > 0) {
+			level.toyRancorGoneTime = 0;
+			return;
+		}
+	}
+	if (!level.toyRancorGoneTime) {
+		level.toyRancorGoneTime = level.time;
+		return;
+	}
+	if (level.time - level.toyRancorGoneTime < TOY_RANCOR_RESPAWN_MS)
+		return;
+	sp = G_Spawn();
+	if (!sp)
+		return;
+	num = sp->s.number;
+	*sp = level.toyRancorSpawner;
+	sp->s.number = num;
+	sp->inuse = qtrue;
+	sp->count = 1;
+	sp->think = NULL;
+	sp->nextthink = 0;
+	if (NPC_Spawn_Do(NULL, sp)) {
+		level.toyRancorGoneTime = 0;
+		G_LogPrintf("toy map: the rancor was gone, a new one spawned at its spot\n");
+	}
 }
 
 void G_RunFrame( int levelTime ) {
@@ -7707,6 +7818,9 @@ void G_RunFrame( int levelTime ) {
 	level.framenum++;
 	level.previousTime = level.time;
 	level.time = levelTime;
+	G_ToyRancorRespawn();
+	G_ToyBurnFrame();
+	G_ToyTrimEntities();
 	FD_RunFrame();
 	G_MultiSpec_Sweep();
 
@@ -7947,6 +8061,29 @@ void G_RunFrame( int levelTime ) {
 
 	if (g_allowNPC.integer)
 	{
+		// only the toy map connects its waypoints (the rancor routes round the castle on them)
+		if (level.siegeMap == SIEGEMAP_TOY)
+			NAV_CheckCalcPaths();
+	}
+
+	if (level.siegeMap == SIEGEMAP_TOY) {
+		// hear-box speakers: not sent to clients (or to spectators following them) outside the box
+		int k, c;
+		for (k = 0; k < level.numToyHearSpeakers; k++) {
+			gentity_t *sp = &g_entities[level.toyHearSpeakers[k]];
+			int mask = 0;
+			for (c = 0; c < MAX_CLIENTS && c < 32; c++) {
+				gentity_t *cl = &g_entities[c];
+				const float *o;
+				if (!cl->inuse || !cl->client)
+					continue;
+				o = cl->client->ps.origin;
+				if (o[0] < sp->pos1[0] || o[0] > sp->pos2[0] || o[1] < sp->pos1[1] || o[1] > sp->pos2[1] || o[2] < sp->pos1[2] || o[2] > sp->pos2[2])
+					mask |= 1 << c;
+			}
+			sp->r.broadcastClients[1] = mask;
+		}
+		G_ToyEndFrame();
 	}
 
 	AI_UpdateGroups();
@@ -8148,6 +8285,7 @@ void G_RunFrame( int levelTime ) {
 				}
 			}
 
+			G_ToyItemReturnHack(ent);
 			if (ent->client->isHacking && level.pause.state == PAUSE_NONE)
 			{ //hacking checks
 				gentity_t *hacked = &g_entities[ent->client->isHacking];
@@ -8178,7 +8316,7 @@ void G_RunFrame( int levelTime ) {
 					ent->client->isHacking = 0;
 					ent->client->ps.hackingTime = 0;
 				}
-				else if (!G_PointInBounds( ent->client->ps.origin, hacked->r.absmin, hacked->r.absmax ))
+				else if (hacked->returnHack ? !G_ToyInReturnZone(ent, hacked) : !G_PointInBounds( ent->client->ps.origin, hacked->r.absmin, hacked->r.absmax ))
 				{ //they stepped outside the thing they're hacking, so reset hacking time
 					ent->client->isHacking = 0;
 					ent->client->ps.hackingTime = 0;
@@ -8351,6 +8489,9 @@ void G_RunFrame( int levelTime ) {
 #ifdef _G_FRAME_PERFANAL
 	iTimer_ItemRun = trap_PrecisionTimer_End(timer_ItemRun);
 #endif
+
+	if (level.pause.state == PAUSE_NONE)
+		G_ToyFlameFrame();
 
 	if (level.pause.state == PAUSE_NONE && !level.intermissiontime && (level.siegeStage == SIEGESTAGE_ROUND1 || level.siegeStage == SIEGESTAGE_ROUND2)) {
 		level.numTeamTicks++;

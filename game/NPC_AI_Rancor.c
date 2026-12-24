@@ -282,6 +282,46 @@ static qboolean Rancor_RememberingHiddenEnemy( void )
 // turns to face the goal
 #define RANCORBOX_GOAL_INSET	16.0f
 
+static void Rancor_WalkStraightTo( const vec3_t point, float stopDist );
+
+/*
+toy map: the engine pairs the rancor and its goal with waypoints by straight-line distance, and checks the goal's
+leg with a player-sized box. with the castle between them both can get the same ring waypoint: the rancor, too wide
+for the goal's leg, then circles that waypoint forever. once it is there, walk straight at the goal for a second
+(long enough to leave the waypoint) and let collision slide it round the castle
+*/
+#define RANCOR_TOY_ORBIT_RADIUS	64.0f
+#define RANCOR_TOY_STRAIGHT_MS	1000
+
+static qboolean Rancor_ToyNavMove( qboolean tryStraight )
+{
+	extern navInfo_t frameNavInfo;
+	gentity_t *goal;
+
+	frameNavInfo.flags = 0;	// a pain or knockdown frame returns without pathing
+	if ( !NPC_MoveToGoal( tryStraight ) )
+		return qfalse;
+	goal = NPCInfo->goalEntity;
+	if ( level.siegeMap != SIEGEMAP_TOY || !goal || !(frameNavInfo.flags & NIF_MACRO_NAV) )
+		return qtrue;
+	if ( TIMER_Done( NPC, "toyStraight" ) && NPC->waypoint >= 0 && NPC->waypoint == goal->waypoint )
+	{
+		vec3_t wp;
+		trap_Nav_GetNodePosition( NPC->waypoint, wp );
+		if ( (wp[0] - NPC->r.currentOrigin[0]) * (wp[0] - NPC->r.currentOrigin[0]) + (wp[1] - NPC->r.currentOrigin[1]) * (wp[1] - NPC->r.currentOrigin[1]) <
+			RANCOR_TOY_ORBIT_RADIUS * RANCOR_TOY_ORBIT_RADIUS )
+			TIMER_Set( NPC, "toyStraight", RANCOR_TOY_STRAIGHT_MS );
+	}
+	if ( !TIMER_Done( NPC, "toyStraight" ) )
+	{
+		vec3_t point;
+		G_RancorBoxClamp( goal->r.currentOrigin, RANCORBOX_GOAL_INSET, point );
+		ucmd.rightmove = 0;
+		Rancor_WalkStraightTo( point, 24.0f );
+	}
+	return qtrue;
+}
+
 static qboolean Rancor_MoveToGoal( qboolean tryStraight )
 {
 	vec3_t clamped;
@@ -291,7 +331,7 @@ static qboolean Rancor_MoveToGoal( qboolean tryStraight )
 
 	G_RancorBoxClamp( NPCInfo->goalEntity->r.currentOrigin, RANCORBOX_GOAL_INSET, clamped );
 	if ( clamped[0] == NPCInfo->goalEntity->r.currentOrigin[0] && clamped[1] == NPCInfo->goalEntity->r.currentOrigin[1] )
-		return NPC_MoveToGoal( tryStraight );
+		return Rancor_ToyNavMove( tryStraight );
 
 	if ( sqrt( (clamped[0] - NPC->r.currentOrigin[0]) * (clamped[0] - NPC->r.currentOrigin[0]) + (clamped[1] - NPC->r.currentOrigin[1]) * (clamped[1] - NPC->r.currentOrigin[1]) ) < 24.0f )
 	{//already at the edge nearest the goal: stand and face it
@@ -309,7 +349,7 @@ static qboolean Rancor_MoveToGoal( qboolean tryStraight )
 	}
 
 	NPC_SetMoveGoal( NPC, clamped, 16, qtrue, -1, NULL );
-	return NPC_MoveToGoal( tryStraight );
+	return Rancor_ToyNavMove( tryStraight );
 }
 
 /*
@@ -360,18 +400,13 @@ void Rancor_Patrol( void )
 Rancor_Move
 -------------------------
 */
-// g_fixRancor: when pathing finds no route, NPC_MoveToGoal only turns to face the goal and the rancor stands still.
-// walk straight at the enemy instead and let collision slide it along walls
-static void Rancor_MoveStraight( void )
+static void Rancor_WalkStraightTo( const vec3_t point, float stopDist )
 {
-	vec3_t dir, angles, goal;
+	vec3_t dir, angles;
 
-	VectorCopy( NPC->enemy->r.currentOrigin, goal );
-	if ( G_RancorBoxActive( NPC ) )
-		G_RancorBoxClamp( NPC->enemy->r.currentOrigin, RANCORBOX_GOAL_INSET, goal );
-	VectorSubtract( goal, NPC->r.currentOrigin, dir );
+	VectorSubtract( point, NPC->r.currentOrigin, dir );
 	dir[2] = 0;
-	if ( VectorNormalize( dir ) < (G_RancorBoxActive( NPC ) ? 24.0f : 1.0f) )
+	if ( VectorNormalize( dir ) < stopDist )
 		return;
 	vectoangles( dir, angles );
 	NPCInfo->desiredPitch = 0.0f;
@@ -381,12 +416,60 @@ static void Rancor_MoveStraight( void )
 	ucmd.forwardmove = 127;
 }
 
+// g_fixRancor: when pathing finds no route, NPC_MoveToGoal only turns to face the goal and the rancor stands still.
+// walk straight at the enemy instead and let collision slide it along walls
+static void Rancor_MoveStraight( void )
+{
+	vec3_t goal;
+
+	VectorCopy( NPC->enemy->r.currentOrigin, goal );
+	if ( G_RancorBoxActive( NPC ) )
+		G_RancorBoxClamp( NPC->enemy->r.currentOrigin, RANCORBOX_GOAL_INSET, goal );
+	Rancor_WalkStraightTo( goal, G_RancorBoxActive( NPC ) ? 24.0f : 1.0f );
+}
+
+// toy map: pathing to an enemy in a gate too narrow for it (a "rancorreach" box) ends at the nearest waypoint, where
+// it dithers. when it sees him and walking straight at him stops near him (against the wall round the gate), do that:
+// it swings once he is in reach, else stands there facing him. 0 = use pathing, 1 = walk straight, 2 = stand
+#define RANCOR_STRAIGHT_NEAR	128.0f
+
+static int Rancor_StraightApproach( void )
+{
+	vec3_t	goal, mins;
+	trace_t	tr;
+	float	left;
+
+	if ( !G_RancorBoxActive( NPC ) || !G_ToyRancorReach( NPC->enemy ) || !NPC_ClearLOS4( NPC->enemy ) )
+		return 0;
+	G_RancorBoxClamp( NPC->enemy->r.currentOrigin, RANCORBOX_GOAL_INSET, goal );
+	goal[2] = NPC->r.currentOrigin[2];
+	VectorCopy( NPC->r.mins, mins );
+	mins[2] += STEPSIZE;
+	trap_Trace( &tr, NPC->r.currentOrigin, mins, NPC->r.maxs, goal, NPC->s.number, NPC->clipmask );
+	if ( tr.startsolid || tr.allsolid )
+		return 0;
+	if ( Distance( tr.endpos, NPC->enemy->r.currentOrigin ) > NPC->r.maxs[0] + MIN_DISTANCE + RANCOR_STRAIGHT_NEAR )
+		return 0;
+	left = sqrt( (tr.endpos[0] - NPC->r.currentOrigin[0]) * (tr.endpos[0] - NPC->r.currentOrigin[0]) +
+		(tr.endpos[1] - NPC->r.currentOrigin[1]) * (tr.endpos[1] - NPC->r.currentOrigin[1]) );
+	return left < 16.0f ? 2 : 1;
+}
+
 void Rancor_Move( qboolean visible )
 {
 	if ( NPCInfo->localState != LSTATE_WAITING )
 	{
+		const int straight = Rancor_StraightApproach();
 		NPCInfo->goalEntity = NPC->enemy;
-		if ( !Rancor_MoveToGoal( qtrue ) )
+		if ( straight )
+		{
+			if ( straight == 1 )
+				Rancor_MoveStraight();
+			else
+				ucmd.forwardmove = ucmd.rightmove = 0;
+			NPCInfo->consecutiveBlockedMoves = 0;
+		}
+		else if ( !Rancor_MoveToGoal( qtrue ) )
 		{
 			NPCInfo->consecutiveBlockedMoves++;
 			if ( g_fixRancor.integer )
@@ -554,6 +637,14 @@ void Rancor_Swing( qboolean tryGrab )
 		{
 			continue;
 		}
+		if ( radiusEnt->client && radiusEnt->client->noclip )
+		{//noclip players are left alone
+			continue;
+		}
+		if ( G_ToyRancorSafe( radiusEnt ) )
+		{
+			continue;
+		}
 		
 		if ( radiusEnt == NPC )
 		{//Skip the rancor ent
@@ -657,6 +748,14 @@ void Rancor_Smash( void )
 		{
 			continue;
 		}
+		if ( radiusEnt->client && radiusEnt->client->noclip )
+		{//noclip players are left alone
+			continue;
+		}
+		if ( G_ToyRancorSafe( radiusEnt ) )
+		{
+			continue;
+		}
 		
 		if ( radiusEnt == NPC )
 		{//Skip the rancor ent
@@ -711,6 +810,14 @@ void Rancor_Bite( void )
 	{
 		gentity_t *radiusEnt = &g_entities[radiusEntNums[i]];
 		if ( !radiusEnt->inuse )
+		{
+			continue;
+		}
+		if ( radiusEnt->client && radiusEnt->client->noclip )
+		{//noclip players are left alone
+			continue;
+		}
+		if ( G_ToyRancorSafe( radiusEnt ) )
 		{
 			continue;
 		}
@@ -1159,7 +1266,7 @@ void Rancor_Crush(void)
 	}
 
 	crush = &g_entities[NPC->client->ps.groundEntityNum];
-	if (crush->inuse && crush->client && !crush->localAnimIndex)
+	if (crush->inuse && crush->client && !crush->localAnimIndex && !G_ToyRancorSafe(crush))
 	{ //a humanoid, smash them good.
 		G_Damage(crush, NPC, NPC, NULL, NPC->r.currentOrigin, 200, 0, MOD_CRUSH);
 	}
@@ -1402,8 +1509,9 @@ void NPC_BSRancor_Default( void )
 	}
 	else
 	{
-		if ( NPC->enemy && !NPC->count && !G_RancorBoxEnemyAllowed( NPC->enemy->r.currentOrigin ) )
-		{//too far outside the box: forget him
+		if ( NPC->enemy && !NPC->count &&
+			( !G_RancorBoxEnemyAllowed( NPC->enemy->r.currentOrigin ) || G_ToyRancorSafe( NPC->enemy ) ) )
+		{//too far outside the box, or where it can't reach him: forget him
 			NPC->lastEnemy = NPC->enemy;
 			NPC->enemy = NULL;
 			NPC_ClearGoal();

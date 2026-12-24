@@ -63,6 +63,7 @@ FILES =     ai_main.o               ai_util.o               ai_wpnav.o          
 			g_multispec.o \
 			g_specbatch.o \
 			g_forcedebug.o \
+			g_toyend.o \
 			g_ticktest.o
 			
 

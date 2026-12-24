@@ -625,6 +625,17 @@ void InitSiegeMode(void)
 	G_SiegeRegisterWeaponsAndHoldables(SIEGETEAM_TEAM1);
 	G_SiegeRegisterWeaponsAndHoldables(SIEGETEAM_TEAM2);
 
+	// a playable class with flamethrower sentries: their effects and sound, so the first flame doesn't hitch
+	for (int t = SIEGETEAM_TEAM1; t <= SIEGETEAM_TEAM2; t++) {
+		siegeTeam_t *stm = BG_SiegeFindThemeForTeam(t);
+		for (int c = 0; stm && c < stm->numClasses; c++) {
+			if (stm->classes[c] && stm->classes[c]->flameSentry)
+				level.flameSentryClasses = qtrue;
+		}
+	}
+	if (level.flameSentryClasses)
+		G_ToyFlamePrecache();
+
 	return;
 
 failure:
@@ -2743,6 +2754,7 @@ void G_SiegeRoundComplete(int winningteam, int winningclient, qboolean completed
 
 	level.antiLamingTime = 0;
 	level.siegeRoundComplete = qtrue;
+	G_ToyEndCapture();
 	int totalRoundTime = 0;
 
 	if (level.siegeStage == SIEGESTAGE_ROUND1) {
@@ -3105,7 +3117,7 @@ void SiegeRespawn(gentity_t *ent)
 {
 	gentity_t *tent;
 
-	if (g_classLimits.integer && level.isLivePug != ISLIVEPUG_NO)
+	if (g_classLimits.integer && (level.isLivePug != ISLIVEPUG_NO || level.siegeMap == SIEGEMAP_TOY)) // toy map: its class limits hold in any game
 		CheckForClassesExceedingLimits(ent->client->sess.siegeDesiredTeam);
 
 	level.lastLegitClass[ent - g_entities] = bgSiegeClasses[ent->client->siegeClass].playerClass;
@@ -3277,7 +3289,7 @@ void SiegeBeginRound(int entNum)
 			SpeedRunModeRuined("SiegeBeginRound: >2 red");
 
 		// switch people off classes that are exceeding their limits
-		if (g_classLimits.integer && level.isLivePug != ISLIVEPUG_NO) {
+		if (g_classLimits.integer && (level.isLivePug != ISLIVEPUG_NO || level.siegeMap == SIEGEMAP_TOY)) {
 			CheckForClassesExceedingLimits(TEAM_RED);
 			CheckForClassesExceedingLimits(TEAM_BLUE);
 		}
@@ -3735,6 +3747,17 @@ void SiegeObjectiveCompleted(int team, int objective, int final, int client) {
 	if (objective == 5 && level.siegeMap == SIEGEMAP_HOTH)
 	{
 		level.hangarCompletedTime = level.time;
+	}
+
+	if (objective == 1 && level.siegeMap == SIEGEMAP_TOY && level.toyV3) { // the walk-in closet's big door (beside the next offense spawn) opens for everyone
+		for (int i = MAX_CLIENTS; i < level.num_entities; i++) {
+			gentity_t *door = &g_entities[i];
+			if (!door->inuse || !door->classname || Q_stricmp(door->classname, "func_door") || !(door->spawnflags & MOVER_LOCKED) || door->alliedTeam != 2)
+				continue;
+			const float cx = (door->r.absmin[0] + door->r.absmax[0]) * 0.5f, cy = (door->r.absmin[1] + door->r.absmax[1]) * 0.5f;
+			if (cx > 4560 && cx < 4660 && cy > 2700 && cy < 2930 && door->r.absmax[1] - door->r.absmin[1] > 300)
+				UnLockDoors(door);
+		}
 	}
 
 	if (objective == 3 && level.siegeMap == SIEGEMAP_HOTH && g_hothCodesAntirush.integer) {
@@ -4611,6 +4634,77 @@ void SP_target_siege_end (gentity_t *ent)
 	ent->use = siegeEndUse;
 }
 
+// lies where its carrier died: not carried, not at its spot, and goes back by itself
+static qboolean SiegeItemDropped(gentity_t *item) {
+	return item->genericValue9 && item->genericValue8 == ENTITYNUM_NONE && !(item->s.eFlags & EF_NODRAW) ? qtrue : qfalse;
+}
+
+qboolean G_SiegeItemDroppedByName(const char *name) {
+	gentity_t *item = NULL;
+	while ((item = G_Find(item, FOFS(classname), "misc_siege_item")) != NULL) {
+		if ((VALIDSTRING(item->targetname) && !Q_stricmp(item->targetname, name)) || (VALIDSTRING(item->goaltarget) && !Q_stricmp(item->goaltarget, name)))
+			return SiegeItemDropped(item);
+	}
+	return qfalse;
+}
+
+// the map ships it (Newmod's own-flag return sound)
+#define TOY_ITEM_RETURN_SOUND	"sound/siege_toy/itemreturn.mp3"
+
+// toy map: "<itemname> stolen/dropped/returned!" for everyone, and the siege help that depends on where it is
+static void SiegeItemToyChanged(gentity_t *item, const char *what) {
+	if (level.siegeMap != SIEGEMAP_TOY)
+		return;
+	if (VALIDSTRING(item->itemName))
+		trap_SendServerCommand(-1, va("cp \"%s %s!\n\"", item->itemName, what));
+	level.siegeHelpMessageTime = -SIEGE_HELP_INTERVAL;
+}
+
+qboolean G_ToyInReturnZone(gentity_t *player, gentity_t *item) {
+	for (int k = 0; k < 3; k++) {
+		if (fabs(player->client->ps.origin[k] - item->pos1[k]) > item->returnRange)
+			return qfalse;
+	}
+	return qtrue;
+}
+
+// toy map: an offense player holding use at a dropped item's spot (within returnrange) for returnhack ms sends it back there
+void G_ToyItemReturnHack(gentity_t *ent) {
+	gclient_t *cl = ent->client;
+	if (level.siegeMap != SIEGEMAP_TOY || g_gametype.integer != GT_SIEGE || !cl || !level.numToyReturnItems || level.pause.state != PAUSE_NONE)
+		return;
+
+	if (cl->isHacking) {
+		gentity_t *item = &g_entities[cl->isHacking];
+		if (!item->inuse || !item->returnHack)
+			return;
+		if (!SiegeItemDropped(item)) { // picked up, or back already
+			cl->isHacking = 0;
+			cl->ps.hackingTime = 0;
+		}
+		else if (TICKFIX(Siege) ? cl->ps.hackingTime - cl->ps.hackingBaseTime + G_TickStrict(cl->ps.hackingBaseTime) <= level.time : cl->ps.hackingTime < level.time) {
+			cl->isHacking = 0;
+			cl->ps.hackingTime = 0;
+			item->genericValue9 = 1; // SiegeItemThink sends it back as when its time runs out
+		}
+		return;
+	}
+
+	if (!(cl->pers.cmd.buttons & BUTTON_USE) || ent->health < 1 || cl->sess.sessionTeam != TEAM_RED || (cl->ps.pm_flags & PMF_FOLLOW) ||
+		cl->ps.forceHandExtend != HANDEXTEND_NONE || cl->ps.weaponTime > 0 || cl->emoted || cl->tempSpectate > level.time)
+		return;
+	for (int i = 0; i < level.numToyReturnItems; i++) {
+		gentity_t *item = &g_entities[level.toyReturnItems[i]];
+		if (!item->inuse || !item->returnHack || item->genericValue6 == TEAM_RED || !SiegeItemDropped(item) || !G_ToyInReturnZone(ent, item))
+			continue;
+		cl->isHacking = item->s.number;
+		VectorCopy(cl->ps.viewangles, cl->hackingAngles);
+		cl->ps.hackingTime = level.time + item->returnHack;
+		cl->ps.hackingBaseTime = item->returnHack;
+		return;
+	}
+}
+
 void SiegeItemRemoveOwner(gentity_t *ent, gentity_t *carrier)
 {
 	ent->genericValue2 = 0; //Remove picked-up flag
@@ -4635,6 +4729,8 @@ static void SiegeItemRespawnEffect(gentity_t *ent, vec3_t newOrg)
 	ent->siegeItemSpawnTime = level.time;
 	vec3_t upAng;
 
+	SiegeItemToyChanged(ent, "returned");
+
 	if (ent->target5 && ent->target5[0])
 	{
 		G_UseTargets2(ent, ent, ent->target5);
@@ -4645,7 +4741,10 @@ static void SiegeItemRespawnEffect(gentity_t *ent, vec3_t newOrg)
 		return;
 	}
 
-	VectorSet(upAng, 0, 0, 1);
+	if (level.siegeMap == SIEGEMAP_TOY)
+		VectorSet(upAng, -90, 0, 0); // toy map: the effect's forward points up, as a fx_runner's default
+	else
+		VectorSet(upAng, 0, 0, 1);
 
 	//Play it once on the current origin, and once on the origin we're respawning to.
 	G_PlayEffectID(ent->genericValue10, ent->r.currentOrigin, upAng);
@@ -4812,6 +4911,7 @@ void SiegeItemThink(gentity_t *ent)
 				ent->genericValue9 = level.time + ent->genericValue17;
 
 				SiegeItemRemoveOwner(ent, carrier);
+				SiegeItemToyChanged(ent, "dropped");
 			}
 		}
 		// update siege item carry time
@@ -4928,6 +5028,16 @@ void SiegeItemTouch( gentity_t *self, gentity_t *other, trace_t *trace )
 		return;
 	}
 
+	// toy map: a player of the team that can't take it sends it home by touching it where offense dropped it
+	if (level.toyV3 && self->genericValue6 == other->client->sess.sessionTeam && SiegeItemDropped(self) && self->genericValue9 != 1 &&
+		gSiegeRoundBegun && !other->client->sess.siegeDuelInProgress && !other->client->emoted && level.pause.state == PAUSE_NONE)
+	{
+		G_SoundAtLoc(self->r.currentOrigin, CHAN_AUTO, G_SoundIndex(TOY_ITEM_RETURN_SOUND));
+		G_LogPrintf("toy map: %s returned by client %d touching it at %s\n", VALIDSTRING(self->itemName) ? self->itemName : "item", other->s.number, vtos(self->r.currentOrigin));
+		self->genericValue9 = 1; // SiegeItemThink sends it back as when its time runs out
+		return;
+	}
+
 	if (self->genericValue6 == other->client->sess.sessionTeam)
 	{ //Set to not be touchable by players on this team.
 		return;
@@ -4997,7 +5107,8 @@ void SiegeItemTouch( gentity_t *self, gentity_t *other, trace_t *trace )
 	self->genericValue8 = other->s.number; //Keep the index so we know who is "carrying" us
 
 	self->genericValue9 = 0; //So it doesn't think it has to respawn.
-	
+	SiegeItemToyChanged(self, "stolen");
+
 	// see if we need to kill a "pick up this item" siege help message
 	qboolean needUpdate = qfalse;
 	iterator_t iter = { 0 };
@@ -5275,6 +5386,17 @@ void SP_misc_siege_item (gentity_t *ent)
 	G_SpawnInt("teamnocomplete", "0", &ent->genericValue7);
 	G_SpawnInt("hideiconwhilecarried", "0", &ent->specialIconTreatment);
 	G_SpawnInt("removeFromOwnerOnUse", "1", &ent->removeFromOwnerOnUse);
+	if (level.siegeMap == SIEGEMAP_TOY) {
+		G_SpawnInt("returnhack", "0", &ent->returnHack);
+		G_SpawnInt("returnrange", "64", &ent->returnRange);
+		if (G_SpawnString("itemname", "", &s) && s[0])
+			ent->itemName = G_NewString(s);
+		if (ent->returnHack > 0 && level.numToyReturnItems < 4)
+			level.toyReturnItems[level.numToyReturnItems++] = ent->s.number;
+		if (level.toyV3) {
+			G_SoundIndex(TOY_ITEM_RETURN_SOUND);
+		}
+	}
 	G_SpawnInt("removeFromGameOnUse", "1", &ent->removeFromGameOnUse);
 	G_SpawnInt("despawnOnUse", "0", &ent->despawnOnUse);
 	//Get default physics values.

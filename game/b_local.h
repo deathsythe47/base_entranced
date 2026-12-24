@@ -65,6 +65,7 @@ extern gNPC_t		*NPCInfo;
 extern gclient_t	*client;
 extern usercmd_t	ucmd;
 extern int			NPCThinkDt;
+extern float NPCTurnMsec;
 extern visibility_t	enemyVisibility;
 
 int NPC_ThinkTime(gentity_t *ent);

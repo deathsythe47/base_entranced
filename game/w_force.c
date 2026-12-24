@@ -1674,7 +1674,17 @@ void ForceHeal( gentity_t *self )
 		return;
 	}
 
-	if (self->client->ps.fd.forcePowerLevel[FP_HEAL] == FORCE_LEVEL_3)
+	if (g_gametype.integer == GT_SIEGE && self->client->siegeClass != -1 && bgSiegeClasses[self->client->siegeClass].forceHealAmount > 0)
+	{ // the class file's forcehealamount, at any level
+		self->health += bgSiegeClasses[self->client->siegeClass].forceHealAmount;
+
+		if (self->health > self->client->ps.stats[STAT_MAX_HEALTH])
+		{
+			self->health = self->client->ps.stats[STAT_MAX_HEALTH];
+		}
+		BG_ForcePowerDrain( &self->client->ps, FP_HEAL, 0 );
+	}
+	else if (self->client->ps.fd.forcePowerLevel[FP_HEAL] == FORCE_LEVEL_3)
 	{
 		self->health += 25; //This was 50, but that angered the Balance God.
 		
@@ -6318,6 +6328,8 @@ void WP_ForcePowersUpdate( gentity_t *self, usercmd_t *ucmd )
 
 	if (self->client->ps.groundEntityNum != ENTITYNUM_NONE)
 	{
+		if (level.siegeMap == SIEGEMAP_TOY && self->client->fjDidJump)
+			self->client->ps.fd.forceJumpCharge = 0; // from a ladder or pad (Use_target_push)
 		self->client->fjDidJump = qfalse;
 	}
 

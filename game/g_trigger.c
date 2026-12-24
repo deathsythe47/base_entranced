@@ -1866,6 +1866,11 @@ void trigger_push_touch (gentity_t *self, gentity_t *other, trace_t *trace ) {
 			return;
 		}
 		BG_TouchJumpPad( &other->client->ps, &self->s );
+		// siege_toy: "random" spreads the landing (the velocity is reset each touching frame, so it never adds up)
+		if ( level.siegeMap == SIEGEMAP_TOY && self->random > 0 ) {
+			other->client->ps.velocity[0] += crandom() * self->random;
+			other->client->ps.velocity[1] += crandom() * self->random;
+		}
 		return;
 	}
 
@@ -2040,6 +2045,39 @@ void SP_trigger_push( gentity_t *self ) {
 	trap_LinkEntity (self);
 }
 
+/*
+siege_toy's launch pad: a target_push with "landmin" and "landmax" (the strip to land on, running along y; the max's z is how
+high a player's origin rises) and "padgravity".
+the flight goes on in the direction the player was moving, as far along the strip as that leads, and always reaches it;
+someone standing still goes straight across. strong gravity keeps the flight short
+*/
+#define PAD_MINSPEED	30
+static void PadLaunch( gentity_t *self, gclient_t *client ) {
+	const float *from = client->ps.origin;
+	float landZ = self->pos1[2] - DEFAULT_MINS_2, landX = (self->pos1[0] + self->pos2[0]) / 2, landY = from[1];
+	float top, time, vx = client->ps.velocity[0], vy = client->ps.velocity[1];
+
+	// still in the trigger from the last launch
+	if ( client->padLaunchTime && level.time - client->padLaunchTime < 150 )
+		return;
+
+	top = self->pos2[2] > from[2] + 16 ? self->pos2[2] : from[2] + 16;
+	time = sqrt( 2 * (top - from[2]) / self->random ) + sqrt( 2 * (top - landZ) / (self->random * PAD_FALLGRAVITY) );
+
+	// coming from the far side mirrors: it still has to go to the strip
+	if ( sqrt( vx * vx + vy * vy ) >= PAD_MINSPEED )
+		landY += vy / (fabs( vx ) > 1 ? fabs( vx ) : 1) * fabs( landX - from[0] );
+	landY = Com_Clamp( self->pos1[1], self->pos2[1], landY );
+
+	client->ps.velocity[0] = (landX - from[0]) / time;
+	client->ps.velocity[1] = (landY - from[1]) / time;
+	client->ps.velocity[2] = sqrt( 2 * self->random * (top - from[2]) );
+	client->ps.fd.forcePowersActive &= ~(1 << FP_LEVITATION);
+	client->ps.gravity = client->padGravity = self->random;
+	client->padLaunchTime = level.time;
+	client->padLaunchEnd = level.time + (int)(time * 1000) + 500;
+}
+
 void Use_target_push( gentity_t *self, gentity_t *other, gentity_t *activator ) {
 	if ( !activator->client ) {
 		return;
@@ -2049,9 +2087,29 @@ void Use_target_push( gentity_t *self, gentity_t *other, gentity_t *activator ) 
 		return;
 	}
 
+	// toy map "waitfor": off while any func_breakable with that targetname is left (the truck's pad waits for the sandcastle's gates)
+	if ( level.siegeMap == SIEGEMAP_TOY && VALIDSTRING( self->waitFor ) ) {
+		gentity_t *b = NULL;
+		while ( ( b = G_Find( b, FOFS( targetname ), self->waitFor ) ) != NULL ) {
+			if ( b->inuse && VALIDSTRING( b->classname ) && !Q_stricmp( b->classname, "func_breakable" ) )
+				return;
+		}
+	}
+
 	G_ActivateBehavior(self,BSET_USE);
 
-	VectorCopy (self->s.origin2, activator->client->ps.velocity);
+	if ( level.siegeMap == SIEGEMAP_TOY && self->random > 0 )
+		PadLaunch( self, activator->client );
+	else
+		VectorCopy (self->s.origin2, activator->client->ps.velocity);
+
+	if ( level.siegeMap == SIEGEMAP_TOY && ( activator->client->ps.pm_flags & PMF_JUMP_HELD ) ) {
+		// a held jump would cut the launch to a force jump's speed: end the force jump, as if jump was let go
+		// (WP_ForcePowersUpdate clears the charge on release or landing)
+		activator->client->ps.fd.forcePowersActive &= ~( 1 << FP_LEVITATION );
+		activator->client->ps.fd.forceJumpCharge = 1;
+		activator->client->fjDidJump = qtrue;
+	}
 
 	// play fly sound every 1.5 seconds
 	if ( activator->fly_sound_debounce_time < level.time ) {
@@ -2071,6 +2129,8 @@ Pushes the activator in the direction.of angle, or towards a target apex.
 if "bouncepad", play bounce noise instead of none
 */
 void SP_target_push( gentity_t *self ) {
+	char *s;
+
 	if (!self->speed) {
 		self->speed = 1000;
 	}
@@ -2089,6 +2149,14 @@ void SP_target_push( gentity_t *self ) {
 		self->nextthink = level.time + FRAMETIME;
 	}
 	self->use = Use_target_push;
+
+	if ( level.siegeMap == SIEGEMAP_TOY ) {
+		G_SpawnVector( "landmin", "0 0 0", self->pos1 );
+		G_SpawnVector( "landmax", "0 0 0", self->pos2 );
+		G_SpawnFloat( "padgravity", "0", &self->random );
+		if ( G_SpawnString( "waitfor", "", &s ) && s[0] )
+			self->waitFor = G_NewString( s );
+	}
 }
 
 /*
@@ -2335,6 +2403,16 @@ void SP_trigger_hurt( gentity_t *self ) {
 
 	if ( !self->damage ) {
 		self->damage = 5;
+	}
+
+	if ( level.siegeMap == SIEGEMAP_TOY ) {
+		// what a death in it is called
+		char *obit;
+		G_SpawnString( "obituary", "", &obit );
+		if ( !Q_stricmp( obit, "drowned" ) )
+			self->genericValue1 = CUSTOMOBITUARY_TOY_DROWNED;
+		else if ( !Q_stricmp( obit, "burned" ) )
+			self->genericValue1 = CUSTOMOBITUARY_TOY_BURNED;
 	}
 
 	self->r.contents = CONTENTS_TRIGGER;

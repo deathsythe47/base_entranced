@@ -4314,8 +4314,10 @@ qboolean	ConsoleCommand( void ) {
 				G_SiegeRoundComplete(TEAM_BLUE, ENTITYNUM_NONE, qfalse);
 			}
 		}
-		else
+		else {
+			G_ToyEndForced();
 			LogExit("Match forced to end.");
+		}
         return qtrue;
     } 
 

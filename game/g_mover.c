@@ -146,6 +146,19 @@ void G_RotatePoint(vec3_t point, vec3_t matrix[3]) {
 	point[2] = DotProduct(matrix[2], tvec);
 }
 
+// a detpack on a horizontal "door" that people drop through: cargo's, and siege_toy's two over the tunnel
+static qboolean IsFloorHatchDetpack(const gentity_t *ent) {
+	if (!ent || Q_stricmp(ent->classname, "detpack"))
+		return qfalse;
+
+	const float *org = ent->r.currentOrigin;
+	if (level.siegeMap == SIEGEMAP_CARGO)
+		return org[0] >= 7034 && org[0] <= 7322 && org[1] >= -456 && org[1] <= -110;
+	if (level.siegeMap == SIEGEMAP_TOY) // from the one to the other: they slide toward each other under the floor, and carry it along
+		return org[0] >= 2911 && org[0] <= 3202 && org[1] >= 5120 && org[1] <= 5248 && org[2] >= 1056 && org[2] <= 1120;
+	return qfalse;
+}
+
 /*
 ==================
 G_TryPushingEntity
@@ -160,12 +173,10 @@ qboolean	G_TryPushingEntity(gentity_t *check, gentity_t *pusher, vec3_t move, ve
 	*blocker = NULL;
 
 	// fix issue with horizontal "doors" being way too easily greenable with a detpack placed on top
-	qboolean isCargoTrollDetpack = qfalse;
-	if (level.siegeMap == SIEGEMAP_CARGO && check && !Q_stricmp(check->classname, "detpack") &&
-		check->r.currentOrigin[0] >= 7034 && check->r.currentOrigin[0] <= 7322 &&
-		check->r.currentOrigin[1] >= -456 && check->r.currentOrigin[1] <= -110) {
-		isCargoTrollDetpack = qtrue;
-	}
+	const qboolean isHatchDetpack = IsFloorHatchDetpack(check);
+	// siege_toy: a charge stuck to a moving toy (the bobbing duck) rides it instead of blowing up
+	qboolean isToyRider = level.siegeMap == SIEGEMAP_TOY && check->classname && !Q_stricmp(check->classname, "detpack") &&
+		check->s.groundEntityNum == pusher->s.number;
 
 	//This was only serverside not to mention it was never set.
 	if (pusher->s.apos.trType != TR_STATIONARY//rotating
@@ -190,7 +201,7 @@ qboolean	G_TryPushingEntity(gentity_t *check, gentity_t *pusher, vec3_t move, ve
 	}
 	pushed_p++;
 
-	if (isCargoTrollDetpack && pusher->moverState == MOVER_2TO1) {
+	if (isHatchDetpack && pusher->moverState == MOVER_2TO1) {
 		check->s.groundEntityNum = ENTITYNUM_WORLD; // don't push the detpack back while it closes; consider it stuck to the floor from now on
 	}
 	else {
@@ -223,7 +234,7 @@ qboolean	G_TryPushingEntity(gentity_t *check, gentity_t *pusher, vec3_t move, ve
 		}
 
 		block = G_TestEntityPosition(check);
-		if (block) {
+		if (block && !isToyRider) {
 			confirmedBlocker = block;
 		}
 		else {
@@ -239,7 +250,7 @@ qboolean	G_TryPushingEntity(gentity_t *check, gentity_t *pusher, vec3_t move, ve
 		}
 	}
 
-	if (isCargoTrollDetpack) {
+	if (isHatchDetpack) {
 		return qtrue; // push the detpack
 	}
 	else {
@@ -288,6 +299,35 @@ If qfalse is returned, *obstacle will be the blocking entity
 ============
 */
 extern void NPC_RemoveBody(gentity_t *self);
+
+// siege_toy: a CRUSH_THROUGH train with dmg is a street car: whatever it touches dies (a vehicle and its
+// pilot alike) and it passes through everything else
+static qboolean G_IsToyCar(gentity_t *ent) {
+	return level.siegeMap == SIEGEMAP_TOY && (ent->spawnflags & 32) && ent->damage > 0;
+}
+
+static void G_ToyCarKill(gentity_t *car, gentity_t *victim) {
+	if (victim->m_pVehicle) {
+		gentity_t *pilot = (gentity_t *)victim->m_pVehicle->m_pPilot;
+		if (pilot && pilot->client && pilot->health > 0)
+			G_Damage(pilot, car, car, NULL, NULL, car->damage, DAMAGE_NO_PROTECTION, MOD_CRUSH);
+	}
+	if (victim->client && victim->health > 0)
+		G_Damage(victim, car, car, NULL, NULL, car->damage, DAMAGE_NO_PROTECTION, MOD_CRUSH);
+}
+
+static qboolean G_ToyCrushThrough(gentity_t *pusher, gentity_t *check) {
+	if (!G_IsToyCar(pusher))
+		return qfalse;
+	G_ToyCarKill(pusher, check);
+	return qtrue;
+}
+
+// running into a street car, or landing on it, is as deadly as being hit by it
+static void Touch_ToyCar(gentity_t *self, gentity_t *other, trace_t *trace) {
+	if (G_IsToyCar(self))
+		G_ToyCarKill(self, other);
+}
 
 qboolean G_MoverPush(gentity_t *pusher, vec3_t move, vec3_t amove, gentity_t **obstacle, gentity_t **blockedBy) {
 	int			i, e;
@@ -343,6 +383,10 @@ qboolean G_MoverPush(gentity_t *pusher, vec3_t move, vec3_t amove, gentity_t **o
 	VectorAdd(pusher->r.currentAngles, amove, pusher->r.currentAngles);
 	trap_LinkEntity(pusher);
 
+	// the toy map's ending figures are in nothing's way
+	if (level.siegeMap == SIEGEMAP_TOY && level.intermissiontime)
+		return qtrue;
+
 	// see if any solid entities are inside the final position
 	for (e = 0; e < listedEntities; e++) {
 		check = &g_entities[entityList[e]];
@@ -370,6 +414,9 @@ qboolean G_MoverPush(gentity_t *pusher, vec3_t move, vec3_t amove, gentity_t **o
 				continue;
 			}
 		}
+
+		if (G_ToyCrushThrough(pusher, check))
+			continue;
 
 		// the entity needs to be pushed
 		if (G_TryPushingEntity(check, pusher, move, amove, &blocker)) {
@@ -1156,9 +1203,7 @@ void Blocked_Door(gentity_t *ent, gentity_t *other, gentity_t *blockedBy)
 	}
 
 	// fix issue with horizontal "doors" being way too easily greenable with a detpack placed on top
-	if (level.siegeMap == SIEGEMAP_CARGO && other && !Q_stricmp(other->classname, "detpack") &&
-		other->r.currentOrigin[0] >= 7034 && other->r.currentOrigin[0] <= 7322 &&
-		other->r.currentOrigin[1] >= -456 && other->r.currentOrigin[1] <= -110) {
+	if (IsFloorHatchDetpack(other)) {
 		return;
 	}
 
@@ -2044,6 +2089,87 @@ void Think_BeginMoving(gentity_t *ent) {
 	ent->s.pos.trType = TR_LINEAR_STOP;
 }
 
+// siege_toy: over the leg to a path_corner with "trainyaw" the train turns to that yaw (relative to its spawn)
+static void ToyTrain_TurnLeg(gentity_t *ent) {
+	vec3_t cur;
+
+	if (ent->s.pos.trDuration <= 0)
+		return;
+	BG_EvaluateTrajectory(&ent->s.apos, ent->s.pos.trTime, cur);
+	VectorCopy(cur, ent->s.apos.trBase);
+	VectorClear(ent->s.apos.trDelta);
+	ent->s.apos.trDelta[YAW] = AngleNormalize180(ent->nextTrain->s.angles2[YAW] - cur[YAW]) * 1000.0f / ent->s.pos.trDuration;
+	ent->s.apos.trType = TR_LINEAR_STOP;
+	ent->s.apos.trTime = ent->s.pos.trTime;
+	ent->s.apos.trDuration = ent->s.pos.trDuration;
+}
+
+// the speed at a corner: between those of the legs on either side of it, starting from a stand
+static float ToyDrive_CornerSpeed(const gentity_t *ent, const gentity_t *prev, const gentity_t *corner) {
+	if (!prev)
+		return 0;
+	float in = prev->speed ? prev->speed : ent->speed;
+	return corner->nextTrain ? (in + (corner->speed ? corner->speed : ent->speed)) / 2 : in;
+}
+
+static void ToyDrive_CornerPos(const gentity_t *corner, float yawNear, vec4_t out) {
+	VectorCopy(corner->s.origin, out);
+	out[3] = yawNear + AngleNormalize180(corner->s.angles2[YAW] - yawNear);
+}
+
+// siege_toy: a train with "smoothdrive" is placed every server frame on one curve through its corners, changing speed
+// evenly over each leg, and the client draws it between snapshots. legs of their own pause until the next server frame
+static void ToyTrain_Drive(gentity_t *ent) {
+	float sec = (level.time - ent->genericValue11) / 1000.0f;
+	gentity_t *prev = NULL, *from = ent->nextTrain, *to = from->nextTrain;
+	float length = 0, v0 = 0, v1 = 0, legSec = 0;
+
+	while (1) {
+		length = Distance(from->s.origin, to->s.origin);
+		v0 = ToyDrive_CornerSpeed(ent, prev, from);
+		v1 = ToyDrive_CornerSpeed(ent, from, to);
+		legSec = v0 + v1 > 0 ? 2 * length / (v0 + v1) : 0;
+		if (sec < legSec || !to->nextTrain)
+			break;
+		sec -= legSec;
+		prev = from;
+		from = to;
+		to = to->nextTrain;
+	}
+
+	qboolean done = sec >= legSec ? qtrue : qfalse;
+	float f = 1;
+	if (!done && length > 0)
+		f = (v0 * sec + (v1 - v0) * sec * sec / (2 * legSec)) / length;
+
+	vec4_t a, b, c, out;
+	ToyDrive_CornerPos(from, from->s.angles2[YAW], a);
+	ToyDrive_CornerPos(to, a[3], b);
+	float before = prev ? Distance(prev->s.origin, from->s.origin) : 0;
+	float after = to->nextTrain ? Distance(to->s.origin, to->nextTrain->s.origin) : 0;
+	for (int i = 0; i < 4; i++) {
+		float slope0 = b[i] - a[i], slope1 = b[i] - a[i];
+		if (before > 0) {
+			ToyDrive_CornerPos(prev, a[3], c);
+			slope0 = (b[i] - c[i]) * length / (before + length);
+		}
+		if (after > 0) {
+			ToyDrive_CornerPos(to->nextTrain, b[3], c);
+			slope1 = (c[i] - a[i]) * length / (length + after);
+		}
+		out[i] = a[i] + f * (slope0 + f * (3 * (b[i] - a[i]) - 2 * slope0 - slope1 + f * (slope0 + slope1 - 2 * (b[i] - a[i]))));
+	}
+
+	vec3_t angles = { 0, AngleNormalize360(out[3]), 0 };
+	G_SetOrigin(ent, out);
+	G_SetAngles(ent, angles);
+	ent->s.pos.trType = ent->s.apos.trType = TR_INTERPOLATE;
+	trap_LinkEntity(ent);
+
+	ent->think = done ? NULL : ToyTrain_Drive;
+	ent->nextthink = done ? 0 : level.time + 1; // every server frame
+}
+
 /*
 ===============
 Reached_Train
@@ -2094,6 +2220,8 @@ void Reached_Train(gentity_t *ent) {
 	// start it going
 	SetMoverState(ent, MOVER_1TO2, arrived);
 	Mover_BackToLegStart(ent, qfalse);
+	if (ent->nextTrain->genericValue10)
+		ToyTrain_TurnLeg(ent);
 
 	G_PlayDoorSound(ent, BMS_END);
 
@@ -2187,12 +2315,24 @@ Target: next path corner and other targets to fire
 "speed" speed to move to the next corner
 "wait" seconds to wait before behining move to next corner
 */
+// the toy map is close to the entity limit: its decorative birds and fish (trains and their path_corners) are left out
+static qboolean G_ToyDecorTrain(const char *name) {
+	return (qboolean)(level.siegeMap == SIEGEMAP_TOY && VALIDSTRING(name) &&
+		(!Q_stricmpn(name, "bird", 4) || !Q_stricmpn(name, "fbird", 5) || !Q_stricmpn(name, "fish", 4)));
+}
+
 void SP_path_corner(gentity_t *self) {
+	if (G_ToyDecorTrain(self->targetname)) {
+		G_FreeEntity(self);
+		return;
+	}
 	if (!self->targetname) {
 		G_Printf("path_corner with no targetname at %s\n", vtos(self->s.origin));
 		G_FreeEntity(self);
 		return;
 	}
+	if (level.siegeMap == SIEGEMAP_TOY && G_SpawnFloat("trainyaw", "0", &self->s.angles2[YAW]))
+		self->genericValue10 = 1;
 	// path corners don't need to be linked in
 }
 
@@ -2211,7 +2351,32 @@ entities and damage them on contact as well.
 "color"		constantLight color
 "light"		constantLight radius
 */
+// siege_toy: trains with dmg kill what they pin (the roomba); stock trains only stop
+static void Blocked_ToyTrain(gentity_t *ent, gentity_t *other, gentity_t *blockedBy) {
+	if (!other || !other->client || ent->damage <= 0)
+		return;
+	if (G_TickFrameGate(ent, NULL)) // once per 50 ms tick
+		G_Damage(other, ent, ent, NULL, NULL, ent->damage, 0, MOD_CRUSH);
+}
+
+// siege_toy: using a waiting train starts it along its path (once)
+static void Use_ToyTrain(gentity_t *ent, gentity_t *other, gentity_t *activator) {
+	if (!ent->nextTrain)
+		return;
+	ent->use = NULL;
+	if (ent->genericValue10 && ent->nextTrain->nextTrain) {
+		ent->genericValue11 = level.time;
+		ToyTrain_Drive(ent);
+		return;
+	}
+	Reached_Train(ent);
+}
+
 void SP_func_train(gentity_t *self) {
+	if (G_ToyDecorTrain(self->target)) {
+		G_FreeEntity(self);
+		return;
+	}
 	VectorClear(self->s.angles);
 
 	if (self->spawnflags & TRAIN_BLOCK_STOPS) {
@@ -2237,6 +2402,21 @@ void SP_func_train(gentity_t *self) {
 	InitMover(self);
 
 	self->reached = Reached_Train;
+	if (level.siegeMap == SIEGEMAP_TOY) {
+		self->blocked = Blocked_ToyTrain;
+		if (!(self->spawnflags & 1))
+			self->use = Use_ToyTrain;
+		G_SpawnInt("smoothdrive", "0", &self->genericValue10);
+		if (G_IsToyCar(self))
+			self->touch = Touch_ToyCar;
+		// a model2 drawn at a scale (an md3 is limited to 512 units from its origin)
+		G_SpawnInt("model2scale", "0", &self->s.iModelScale);
+		if (self->s.iModelScale < 0 || self->s.iModelScale > 1023)
+			self->s.iModelScale = 0;
+		// a waiting train stands at its spawn origin: InitMover linked it at pos1, which trains never set
+		G_SetOrigin(self, self->s.origin);
+		trap_LinkEntity(self);
+	}
 
 	// start trains on the second frame, to make sure their targets have had
 	// a chance to spawn
@@ -2723,7 +2903,8 @@ void funcBBrushDieGo(gentity_t *self)
 	// if a missile is stuck to us, blow it up so we don't look dumb
 	for (i = 0; i < MAX_GENTITIES; i++)
 	{
-		if (g_entities[i].s.groundEntityNum == self->s.number && (g_entities[i].s.eFlags & EF_MISSILE_STICK))
+		if (g_entities[i].s.groundEntityNum == self->s.number && ((g_entities[i].s.eFlags & EF_MISSILE_STICK) ||
+			(level.siegeMap == SIEGEMAP_TOY && g_entities[i].inuse && g_entities[i].classname && !Q_stricmp(g_entities[i].classname, "detpack"))))
 		{
 			G_Damage(&g_entities[i], self, self, NULL, NULL, 99999, 0, MOD_CRUSH); //?? MOD?
 		}
@@ -2976,12 +3157,14 @@ static void InitBBrush(gentity_t *ent)
 
 void funcBBrushTouch(gentity_t *ent, gentity_t *other, trace_t *trace)
 {
-	// allow touching cargo vents to destroy them
-	if (g_gametype.integer != GT_SIEGE || level.siegeMap != SIEGEMAP_CARGO)
+	// allow touching cargo and toy vents to destroy them
+	if (g_gametype.integer != GT_SIEGE || (level.siegeMap != SIEGEMAP_CARGO && level.siegeMap != SIEGEMAP_TOY))
 		return;
 	if (!other || !other->client || !ent || !(ent->spawnflags & 8))
 		return;
-	if (ent - g_entities == CARGO_FANGRATING_NUM1 || ent - g_entities == CARGO_FANGRATING_NUM2)
+	if (level.siegeMap == SIEGEMAP_CARGO && (ent - g_entities == CARGO_FANGRATING_NUM1 || ent - g_entities == CARGO_FANGRATING_NUM2))
+		return;
+	if (level.siegeMap == SIEGEMAP_TOY && ent->teamnodmg && ent->teamnodmg == other->client->sess.sessionTeam)
 		return;
 	if (other->client->emoted)
 		return;
@@ -3175,6 +3358,22 @@ void SP_func_breakable(gentity_t *self)
 		G_Error("func_breakable with NULL model\n");
 	}
 	InitBBrush(self);
+
+	// siege_toy: "bobheight" bobs a breakable gently up and down, one cycle per "bobspeed" seconds (the duck in the tub;
+	// its water's shader bobs on the same clock)
+	if (level.siegeMap == SIEGEMAP_TOY) {
+		float bobHeight, bobSpeed;
+		G_SpawnFloat("bobheight", "0", &bobHeight);
+		G_SpawnFloat("bobspeed", "4", &bobSpeed);
+		if (bobHeight > 0 && bobSpeed > 0) {
+			VectorCopy(self->r.currentOrigin, self->s.pos.trBase);
+			VectorClear(self->s.pos.trDelta);
+			self->s.pos.trDelta[2] = bobHeight;
+			self->s.pos.trDuration = bobSpeed * 1000;
+			self->s.pos.trTime = 0;
+			self->s.pos.trType = TR_SINE;
+		}
+	}
 
 	if (!self->radius)
 	{//numchunks multiplier

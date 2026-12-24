@@ -766,6 +766,23 @@ void Use_Target_Speaker (gentity_t *ent, gentity_t *other, gentity_t *activator)
 	}else {	// normal sound
 		if ( ent->spawnflags & 8 ) {
 			G_AddEvent( activator, EV_GENERAL_SOUND, ent->noise_index );
+		} else if ((ent->spawnflags & 4) && level.siegeMap == SIEGEMAP_TOY) {
+			/* toy map: a global sound plays on each client's own view entity on CHAN_AUTO. EV_GLOBAL_SOUND uses
+			   CHAN_MENU1 of the listener, the channel vchats and every other global sound also use, so a "bye"
+			   vchat or a second global sound cut the ending jingle (and the trombone cut the truck motor) */
+			int i;
+			for (i = 0; i < level.maxclients; i++) {
+				gclient_t *cl = &level.clients[i];
+				gentity_t *te;
+				if (cl->pers.connected != CON_CONNECTED || (g_entities[i].r.svFlags & SVF_BOT))
+					continue;
+				te = G_TempEntity(ent->r.currentOrigin, EV_ENTITY_SOUND);
+				te->s.eventParm = ent->noise_index;
+				te->s.clientNum = cl->ps.clientNum;
+				te->s.trickedentindex = CHAN_AUTO;
+				te->r.svFlags |= SVF_BROADCAST | SVF_SINGLECLIENT;
+				te->r.singleClient = i;
+			}
 		} else if (ent->spawnflags & 4) {
 			G_AddEvent( ent, EV_GLOBAL_SOUND, ent->noise_index );
 		} else {
@@ -822,6 +839,11 @@ void SP_target_speaker( gentity_t *ent ) {
 	if (ent->spawnflags & 4) {
 		ent->r.svFlags |= SVF_BROADCAST;
 	}
+
+	// toy map: hearmins/hearmaxs keys = only players inside that box get the speaker (pos1/pos2 are unused here)
+	if (level.siegeMap == SIEGEMAP_TOY && level.numToyHearSpeakers < 4 &&
+		G_SpawnVector("hearmins", "", ent->pos1) && G_SpawnVector("hearmaxs", "", ent->pos2))
+		level.toyHearSpeakers[level.numToyHearSpeakers++] = ent->s.number;
 
 	VectorCopy( ent->s.origin, ent->s.pos.trBase );
 

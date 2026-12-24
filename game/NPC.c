@@ -34,7 +34,8 @@ gentity_t		*NPC;
 gNPC_t			*NPCInfo;
 gclient_t		*client;
 usercmd_t		ucmd;
-int				NPCThinkDt;		// under the fix, the pmove step of the coming ClientThink of a live NPC_Think, else 0
+int				NPCThinkDt;		// the pmove step of the coming ClientThink of a live NPC_Think, else 0
+float			NPCTurnMsec;	// the turn step of this NPC_Think, 0 = 50
 visibility_t	enemyVisibility;
 
 void NPC_SetAnim(gentity_t	*ent,int type,int anim,int priority);
@@ -499,6 +500,7 @@ void SetNPCGlobals( gentity_t *ent )
 	client = ent->client;
 	memset( &ucmd, 0, sizeof( usercmd_t ) );
 	NPCThinkDt = 0;
+	NPCTurnMsec = 0;
 }
 
 gentity_t	*_saved_NPC;
@@ -506,6 +508,7 @@ gNPC_t		*_saved_NPCInfo;
 gclient_t	*_saved_client;
 usercmd_t	_saved_ucmd;
 int			_saved_NPCThinkDt;
+float		_saved_NPCTurnMsec;
 
 void SaveNPCGlobals(void) 
 {
@@ -514,6 +517,7 @@ void SaveNPCGlobals(void)
 	_saved_client = client;
 	memcpy( &_saved_ucmd, &ucmd, sizeof( usercmd_t ) );
 	_saved_NPCThinkDt = NPCThinkDt;
+	_saved_NPCTurnMsec = NPCTurnMsec;
 }
 
 void RestoreNPCGlobals(void) 
@@ -523,6 +527,7 @@ void RestoreNPCGlobals(void)
 	client = _saved_client;
 	memcpy( &ucmd, &_saved_ucmd, sizeof( usercmd_t ) );
 	NPCThinkDt = _saved_NPCThinkDt;
+	NPCTurnMsec = _saved_NPCTurnMsec;
 }
 
 //We MUST do this, other funcs were using NPC illegally when "self" wasn't the global NPC
@@ -532,6 +537,7 @@ void ClearNPCGlobals( void )
 	NPCInfo = NULL;
 	client = NULL;
 	NPCThinkDt = 0;
+	NPCTurnMsec = 0;
 }
 //===============
 
@@ -1566,7 +1572,8 @@ int NPC_CmdServerTime(gentity_t *ent) {
 ===============
 NPC_Think
 
-Main NPC AI - under g_tickFixNPC: every 50 ms, every 100 ms when dead or frozen
+Main NPC AI - live NPCs every frame, under g_tickFixNPC every 50 ms; dead and frozen ones every 100 ms. the behavior
+think is every 100 ms either way
 ===============
 */
 #if	AI_TIMERS
@@ -1579,7 +1586,7 @@ void NPC_Think ( gentity_t *self)//, int msec )
 	gentity_t *player;
 	int thinkNow = TICKFIX(NPC) ? NPC_ThinkTime(self) : level.time;
 
-	// dead and frozen NPCs think every 100 ms, live ones every 50
+	// dead and frozen NPCs think every 100 ms
 	self->nextthink = TICKFIX(NPC) ? G_TickRearmThink(self, FRAMETIME) : level.time + FRAMETIME;
 
 	SetNPCGlobals( self );
@@ -1619,10 +1626,44 @@ void NPC_Think ( gentity_t *self)//, int msec )
 		return;
 	}
 
-	self->nextthink = TICKFIX(NPC) ? G_TickRearmThink(self, FRAMETIME/2) : level.time + FRAMETIME/2;
-	// the pmove msec this think's usercmd will cover; vehicles keep stock's 50 (empty ones pmove every other think)
-	if (TICKFIX(NPC) && self->s.NPC_class != CLASS_VEHICLE)
+	// the toy map's rancor stands at its spot facing its way until the kitchen objective; it only settles onto the sand
+	if ( G_ToyRancorFrozen( self ) )
+	{
+		const float *spot = level.toyRancorSaved ? level.toyRancorSpawner.s.origin : self->client->ps.origin;
+		float yaw = level.toyRancorSaved ? level.toyRancorSpawner.s.angles[YAW] : self->client->ps.viewangles[YAW];
+		NPCInfo->desiredYaw = yaw;
+		NPCInfo->desiredPitch = 0;
+		ucmd.angles[PITCH] = -self->client->ps.delta_angles[PITCH];
+		ucmd.angles[YAW] = ANGLE2SHORT(yaw) - self->client->ps.delta_angles[YAW];
+		ucmd.angles[ROLL] = -self->client->ps.delta_angles[ROLL];
+		self->client->ps.origin[0] = spot[0];
+		self->client->ps.origin[1] = spot[1];
+		self->client->ps.velocity[0] = self->client->ps.velocity[1] = 0;
+		ClientThink(self->s.number, &ucmd);
+		VectorCopy(self->r.currentOrigin, self->client->ps.origin);
+		return;
+	}
+
+	// vehicles keep stock's 50 (empty ones pmove every other think)
+	if (TICKFIX(NPC))
+		self->nextthink = G_TickRearmThink(self, FRAMETIME/2);
+	else if (self->s.NPC_class == CLASS_VEHICLE)
+		self->nextthink = level.time + FRAMETIME/2;
+	else
+		self->nextthink = level.time + 1; // moves every frame
+	// the pmove msec this think's usercmd will cover
+	if (self->s.NPC_class != CLASS_VEHICLE)
 		NPCThinkDt = Com_Clampi(0, 200, thinkNow - 50 - self->client->ps.commandTime);
+	/*
+	turning: with a think every 50 ms, a behavior think and the one after it (if any) each turn 50 ms worth, and some NPCs
+	turn only on behavior thinks. so those still turn 50 ms worth, and the frames up to the next one share the rest
+	*/
+	if (TICKFIX(NPC))
+		NPCTurnMsec = NPCThinkDt;
+	else if (NPCThinkDt > 0 && NPCInfo->nextBStateThink > thinkNow) {
+		int period = NPC->s.weapon == WP_SABER && g_spskill.integer >= 2 && NPCInfo->rank > RANK_LT_JG ? FRAMETIME / 2 : FRAMETIME;
+		NPCTurnMsec = NPCThinkDt < period ? Com_Clamp(0.001f, 50, (float)NPCThinkDt * (period - 50) / (period - NPCThinkDt)) : 50;
+	}
 
 
 	while (i < MAX_CLIENTS)

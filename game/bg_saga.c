@@ -1282,6 +1282,23 @@ void BG_SiegeParseClassFile(const char *filename, siegeClassDesc_t *descBuffer)
 		scl->maxSentries = 0;
 	}
 
+	//Parse maxshields
+	if (BG_SiegeGetPairedValue(classInfo, "maxshields", parseBuf))
+	{
+		scl->maxShields = atoi(parseBuf);
+	}
+	else
+	{ //It's alright, just default to 0 then.
+		scl->maxShields = 0;
+	}
+
+	//parse flamesentry
+	scl->flameSentry = BG_SiegeGetPairedValue(classInfo, "flamesentry", parseBuf) && atoi(parseBuf) ? qtrue : qfalse;
+
+	//Parse maxperteam and forcehealamount
+	scl->maxPerTeam = BG_SiegeGetPairedValue(classInfo, "maxperteam", parseBuf) ? atoi(parseBuf) : 0;
+	scl->forceHealAmount = BG_SiegeGetPairedValue(classInfo, "forcehealamount", parseBuf) ? atoi(parseBuf) : 0;
+
 	//parse passiveheal
 	if (BG_SiegeGetPairedValue(classInfo, "passiveheal", parseBuf))
 	{

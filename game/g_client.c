@@ -170,8 +170,29 @@ idealclass - if specified, this spawn point will be considered
 entry in the .scl (siege class) file.
 Targets will be fired when someone spawns in on them.
 */
+// the toy map is close to the entity limit: only the first 10 spawn points of each targetname are kept
+#define TOY_SPAWNS_PER_GROUP	10
+static qboolean G_ToySpawnOverLimit(gentity_t *ent) {
+	int i;
+
+	if (level.siegeMap != SIEGEMAP_TOY || !VALIDSTRING(ent->targetname))
+		return qfalse;
+	for (i = 0; i < 32; i++) {
+		if (!level.toySpawnGroup[i][0])
+			Q_strncpyz(level.toySpawnGroup[i], ent->targetname, sizeof(level.toySpawnGroup[i]));
+		if (!Q_stricmp(level.toySpawnGroup[i], ent->targetname))
+			return (qboolean)(++level.toySpawnGroupCount[i] > TOY_SPAWNS_PER_GROUP);
+	}
+	return qfalse;
+}
+
 void SP_info_player_siegeteam1(gentity_t *ent) {
 	int soff = 0;
+
+	if (g_gametype.integer == GT_SIEGE && G_ToySpawnOverLimit(ent)) {
+		G_FreeEntity(ent);
+		return;
+	}
 
 	if (g_gametype.integer != GT_SIEGE)
 	{ //turn into a DM spawn if not in siege game mode
@@ -208,6 +229,11 @@ Targets will be fired when someone spawns in on them.
 */
 void SP_info_player_siegeteam2(gentity_t *ent) {
 	int soff = 0;
+
+	if (g_gametype.integer == GT_SIEGE && G_ToySpawnOverLimit(ent)) {
+		G_FreeEntity(ent);
+		return;
+	}
 
 	if (g_gametype.integer != GT_SIEGE)
 	{ //turn into a DM spawn if not in siege game mode
@@ -933,7 +959,7 @@ void InitBodyQue (void) {
 	gentity_t	*ent;
 
 	level.bodyQueIndex = 0;
-	for (i=0; i < Com_Clampi(8, 64, g_corpseLimit.integer); i++) {
+	for (i=0; i < (level.siegeMap == SIEGEMAP_TOY ? 8 : Com_Clampi(8, 64, g_corpseLimit.integer)); i++) { // toy map: close to the entity limit
 		ent = G_Spawn();
 		ent->classname = "bodyque";
 		ent->neverFree = qtrue;
@@ -989,7 +1015,7 @@ static qboolean CopyToBodyQue( gentity_t *ent ) {
 
 	// grab a body que and cycle to the next one
 	body = level.bodyQue[ level.bodyQueIndex ];
-	level.bodyQueIndex = (level.bodyQueIndex + 1) % Com_Clampi(8, 64, g_corpseLimit.integer);
+	level.bodyQueIndex = (level.bodyQueIndex + 1) % (level.siegeMap == SIEGEMAP_TOY ? 8 : Com_Clampi(8, 64, g_corpseLimit.integer));
 
 	trap_UnlinkEntity (body);
 	body->s = ent->s;
@@ -1079,6 +1105,7 @@ static qboolean CopyToBodyQue( gentity_t *ent ) {
 
 	VectorCopy ( body->s.pos.trBase, body->r.currentOrigin );
 	trap_LinkEntity (body);
+	G_ToyCorpseBody(ent, body);
 
 	return qtrue;
 }
@@ -1130,6 +1157,9 @@ void MaintainBodyQueue(gentity_t *ent)
 		ent->client->ps.fallingToDeath = qfalse;
 		doRCG = qtrue;
 	}
+
+	if (doRCG)
+		G_ToyCorpseBody(ent, NULL); // no body left behind: nothing to burn
 
 	if (doRCG)
 	{ //bodyque func didn't manage to call ircg so call this to assure our limbs and ragdoll states are proper on the client.
@@ -3454,6 +3484,15 @@ void G_BroadcastServerFeatureList( int clientNum ) {
 			"\"poisoned $\" %d ",
 			CUSTOMOBITUARY_ANSION_POISONED, CUSTOMOBITUARY_ANSION_POISONED_SELF));
 	}
+	else if (level.siegeMap == SIEGEMAP_TOY) {
+		Q_strcat(customObituariesString, sizeof(customObituariesString), va(
+			"\"was drowned by\" %d "
+			"\"drowned.\" %d "
+			"\"was burned to a crisp by\" %d "
+			"\"burned $ to a crisp\" %d ",
+			CUSTOMOBITUARY_TOY_DROWNED, CUSTOMOBITUARY_TOY_DROWNED_SELF,
+			CUSTOMOBITUARY_TOY_BURNED, CUSTOMOBITUARY_TOY_BURNED_SELF));
+	}
 	trap_SetConfigstring(CS_CUSTOMOBITUARIES, customObituariesString);
 }
 #endif
@@ -4191,6 +4230,7 @@ void ClientSpawn(gentity_t *ent, qboolean forceUpdateInfo) {
 				SpeedRunModeRuined("ClientSpawn: spawned with >2 on red");
 		}
 		level.sentriesUsedThisLife[index] = 0;
+		level.shieldsUsedThisLife[index] = 0;
 	}
 
 	if (ent->s.number < MAX_CLIENTS) {
@@ -5080,6 +5120,9 @@ void ClientSpawn(gentity_t *ent, qboolean forceUpdateInfo) {
 	} else {
 		G_KillBox( ent );
 		trap_LinkEntity (ent);
+		G_ToySpawnInShield( ent );
+		G_ToyBurnClear( ent - g_entities );
+		G_ToyAimClear( ent - g_entities );
 
 		// force the base weapon up
 		if (client->ps.weapon <= WP_NONE)

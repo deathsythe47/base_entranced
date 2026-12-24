@@ -1753,6 +1753,11 @@ void ClientEvents( gentity_t *ent, int oldEventSequence ) {
 					break;
 				}
 
+				if (client->padLaunchTime)
+				{ //landing from the toy map's launch pad
+					break;
+				}
+
 				if ( ent->s.eType != ET_PLAYER )
 				{
 					break;		// not in the player model
@@ -1786,7 +1791,7 @@ void ClientEvents( gentity_t *ent, int oldEventSequence ) {
 				else
 				{
 					if (g_gametype.integer == GT_SIEGE &&
-						delta > 60)
+						delta > 60 && level.siegeMap != SIEGEMAP_TOY) // toy: furniture-sized drops, action figures bounce
 					{ //longer falls hurt more
 						damage = delta*1; //good enough for now, I guess
 					}
@@ -2453,7 +2458,7 @@ void NPC_Accelerate( gentity_t *ent, qboolean fullWalkAcc, qboolean fullRunAcc, 
 	}
 
 	// stats.acceleration is per 50 ms of movement
-	accel = TICKFIX(NPC) ? Tick_Accum(&ent->tickResidual, ent->NPC->stats.acceleration, msec) : ent->NPC->stats.acceleration;
+	accel = TICKFIX(NPC) || ent->s.NPC_class != CLASS_VEHICLE ? Tick_Accum(&ent->tickResidual, ent->NPC->stats.acceleration, msec) : ent->NPC->stats.acceleration;
 
 	if ( !ent->NPC->stats.acceleration )
 	{//No acceleration means just start and stop
@@ -3564,6 +3569,40 @@ static void ClientThink_real2( gentity_t *ent ) {
 							break;
 						}
 					}
+					else if (level.siegeMap == SIEGEMAP_TOY) {
+						switch (level.totalObjectivesCompleted) {
+						case 0: // backyard and sandbox
+							level.ghostCameraOrigin[0] = 200;
+							level.ghostCameraOrigin[1] = 1110;
+							level.ghostCameraOrigin[2] = 464;
+							level.ghostCameraYaw = 180;
+							break;
+						case 1: case 2: // stations: kids' room
+							level.ghostCameraOrigin[0] = 5346;
+							level.ghostCameraOrigin[1] = 1277;
+							level.ghostCameraOrigin[2] = 1420;
+							level.ghostCameraYaw = -90;
+							break;
+						case 3: // living room: family room
+							level.ghostCameraOrigin[0] = 5626;
+							level.ghostCameraOrigin[1] = 4012;
+							level.ghostCameraOrigin[2] = 1304;
+							level.ghostCameraYaw = 180;
+							break;
+						case 4: // kitchen: living room
+							level.ghostCameraOrigin[0] = 5304;
+							level.ghostCameraOrigin[1] = 2246;
+							level.ghostCameraOrigin[2] = 435;
+							level.ghostCameraYaw = 90;
+							break;
+						default: // final: kitchen
+							level.ghostCameraOrigin[0] = 2684;
+							level.ghostCameraOrigin[1] = 999;
+							level.ghostCameraOrigin[2] = 670;
+							level.ghostCameraYaw = 0;
+							break;
+						}
+					}
 					float distToCamera = Distance(client->ps.origin, level.ghostCameraOrigin);
 					if (distToCamera > 50)
 						client->ps.eFlags ^= EF_TELEPORT_BIT; // don't predict
@@ -4014,6 +4053,15 @@ static void ClientThink_real2( gentity_t *ent ) {
 				}
 			}
 		}
+	}
+
+	// in flight from the toy map's launch pad: its own gravity, until they land
+	if (client->padLaunchTime) {
+		if (level.time > client->padLaunchEnd || client->ps.pm_type != PM_NORMAL ||
+			(level.time - client->padLaunchTime > 150 && client->ps.groundEntityNum != ENTITYNUM_NONE))
+			client->padLaunchTime = 0;
+		else
+			client->ps.gravity = client->padGravity * (client->ps.velocity[2] > 0 ? 1 : PAD_FALLGRAVITY);
 	}
 
 	if (g_antiLaming.integer && ent->client && !ent->NPC && ent->client->sess.sessionTeam == TEAM_RED && g_gametype.integer == GT_SIEGE)
@@ -5169,7 +5217,8 @@ static void ClientThink_real2( gentity_t *ent ) {
 				else {
 					ItemUse_Shield(ent);
 					G_AddEvent(ent, EV_USE_ITEM0 + HI_SHIELD, 0);
-					ent->client->ps.stats[STAT_HOLDABLE_ITEMS] &= ~(1 << HI_SHIELD);
+					if (!G_HasMoreShields(ent))
+						ent->client->ps.stats[STAT_HOLDABLE_ITEMS] &= ~(1 << HI_SHIELD);
 					if (g_gametype.integer == GT_SIEGE && (ent->client->sess.sessionTeam == TEAM_RED || ent->client->sess.sessionTeam == TEAM_BLUE)) {
 						if (level.canShield[ent->client->sess.sessionTeam] == CANSHIELD_YES)
 							level.canShield[ent->client->sess.sessionTeam] = CANSHIELD_NO;
@@ -5697,6 +5746,8 @@ void ClientThink( int clientNum,usercmd_t *ucmd ) {
 	if (clientNum < MAX_CLIENTS)
 	{
 		trap_GetUsercmd( clientNum, &ent->client->pers.cmd );
+		if (!(ent->r.svFlags & SVF_BOT))
+			G_ToyFilterInvensel(ent);
 	}
 
 	// mark the time we got info, so we can display the
