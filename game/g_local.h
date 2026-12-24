@@ -3626,6 +3626,7 @@ extern vmCvar_t		g_fixReconnectCorpses;
 
 extern vmCvar_t		g_fixWeaponChargeTime;
 extern vmCvar_t		g_fixDemp;
+extern vmCvar_t		g_dempAltBlowsUpRockets;
 
 extern vmCvar_t		g_fixRoll;
 

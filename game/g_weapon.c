@@ -1864,13 +1864,16 @@ static void DEMP2_AltDamagePass( gentity_t *missile, gentity_t *myOwner, float r
 	{
 		gent = entityList[ e ];
 
-		qboolean isBlackProofRocket = !!(g_damageFixes.integer & DAMAGEFIXES_ROCKET_HP &&
-			g_gametype.integer == GT_SIEGE && VALIDSTRING(gent->classname) && (!Q_stricmp(gent->classname, "rocket_proj") || (!Q_stricmp(gent->classname, "vehicle_proj") && gent->s.weapon == WP_ROCKET_LAUNCHER)));
+		qboolean isRocket = VALIDSTRING(gent->classname) && (!Q_stricmp(gent->classname, "rocket_proj") || (!Q_stricmp(gent->classname, "vehicle_proj") && gent->s.weapon == WP_ROCKET_LAUNCHER));
+		qboolean isBlackProofRocket = isRocket && g_damageFixes.integer & DAMAGEFIXES_ROCKET_HP && g_gametype.integer == GT_SIEGE;
 
 		if ( !gent || !gent->takedamage || (!gent->r.contents && !isBlackProofRocket))
 		{
 			continue;
 		}
+
+		if (isRocket && !g_dempAltBlowsUpRockets.integer)
+			continue;
 
 		if (level.siegeMap == SIEGEMAP_URBAN && VALIDSTRING(gent->NPC_type) && tolower(*gent->NPC_type) == 'w')
 			continue;
