@@ -292,6 +292,7 @@ vmCvar_t	g_damageFixes;
 vmCvar_t	g_healWalkerWithAmmoCans;
 vmCvar_t	g_unlagged;
 vmCvar_t	g_unlaggedRewind;
+vmCvar_t	g_unlaggedRockets;
 vmCvar_t	g_friendlyFreeze;
 vmCvar_t	d_debugRegen;
 vmCvar_t	d_debugRegenPrintIngameClient;
@@ -1641,6 +1642,7 @@ static cvarTable_t		gameCvarTable[] = {
 
 	{ &g_unlagged, "g_unlagged", "0", CVAR_ARCHIVE | CVAR_LATCH, 0, qtrue },
 	{ &g_unlaggedRewind, "g_unlaggedRewind", "0", CVAR_ARCHIVE, 0, qtrue },
+	{ &g_unlaggedRockets, "g_unlaggedRockets", "1", CVAR_ARCHIVE, 0, qtrue },
 #ifdef _DEBUG
 	{ &g_unlaggedMaxCompensation, "g_unlaggedMaxCompensation", "500", CVAR_ARCHIVE, 0, qtrue },
 	{ &g_unlaggedSkeletonTime, "g_unlaggedSkeletonTime", "0", CVAR_ARCHIVE, 0, qtrue },
@@ -8544,6 +8546,7 @@ void G_RunFrame( int levelTime ) {
 			ClientEndFrame( ent );
 		}
 	}
+	G_StoreRocketTrails();
 	G_MultiSpec_Sweep();	// before the snapshots: somebody put on a team this frame keeps no view entities
 
 	if (level.tickTest.active)

@@ -507,6 +507,115 @@ static void G_TimeShiftClientSent(gentity_t *ent, int time, qboolean timeshiftAn
 	trap_LinkEntity(ent);
 }
 
+qboolean G_IsRocket(const gentity_t *ent) {
+	if (!ent->inuse || !VALIDSTRING(ent->classname))
+		return qfalse;
+	return !Q_stricmp(ent->classname, "rocket_proj") || (!Q_stricmp(ent->classname, "vehicle_proj") && ent->s.weapon == WP_ROCKET_LAUNCHER);
+}
+
+// an exploded rocket keeps its classname until its event is over
+static qboolean G_IsFlyingRocket(const gentity_t *ent) {
+	return ent->s.eType == ET_MISSILE && G_IsRocket(ent);
+}
+
+// remember what this frame's snapshot says about every rocket; once per frame, after everything has moved
+void G_StoreRocketTrails(void) {
+	int i;
+
+	for (i = MAX_CLIENTS; i < ENTITYNUM_MAX_NORMAL; i++) {
+		const gentity_t *ent = &g_entities[i];
+		rocketTrail_t *trail = &level.rocketTrail[i];
+
+		if (i >= level.num_entities || !G_IsFlyingRocket(ent)) {
+			trail->count = 0;
+			continue;
+		}
+		if (trail->count && !memcmp(&trail->sent[trail->head].pos, &ent->s.pos, sizeof(ent->s.pos)))
+			continue;
+		trail->head = (trail->head + 1) % MAX_ROCKET_TRAIL;
+		trail->sent[trail->head].time = level.time;
+		trail->sent[trail->head].pos = ent->s.pos;
+		if (trail->count < MAX_ROCKET_TRAIL)
+			trail->count++;
+	}
+}
+
+// where a client whose clock read "time" drew this rocket; qfalse = no snapshot had shown it to him yet
+static qboolean G_RocketSentOrigin(int entNum, int time, vec3_t origin) {
+	const rocketTrail_t *trail = &level.rocketTrail[entNum];
+	int i;
+
+	for (i = 0; i < trail->count; i++) {
+		const int idx = (trail->head + MAX_ROCKET_TRAIL - i) % MAX_ROCKET_TRAIL;
+
+		if (trail->sent[idx].time <= time || i == MAX_ROCKET_TRAIL - 1) {
+			BG_EvaluateTrajectory(&trail->sent[idx].pos, time, origin);
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+static struct {
+	int		entNum;
+	vec3_t	origin;
+} shiftedRockets[MAX_GENTITIES];
+static int numShiftedRockets = 0;
+
+/*
+=====================
+G_TimeShiftRockets
+
+Move every rocket to where the shooter's screen had it at his command time. A rocket he could not
+see yet is taken out of the world. G_UnTimeShiftAllClients puts them back
+=====================
+*/
+#define UNLAGGED_MAX_COMPENSATION	(500)
+void G_TimeShiftRockets(gentity_t *shooter) {
+	int i, time;
+
+	if (!g_unlaggedRockets.integer || numShiftedRockets || !shooter->client)
+		return;
+	if ((shooter->r.svFlags & SVF_BOT) || shooter->s.eType == ET_NPC)
+		return;
+
+	time = Com_Clampi(level.time - UNLAGGED_MAX_COMPENSATION, level.time, shooter->client->pers.cmd.serverTime);
+
+	for (i = MAX_CLIENTS; i < level.num_entities; i++) {
+		gentity_t *ent = &g_entities[i];
+		vec3_t origin;
+
+		if (!G_IsFlyingRocket(ent) || !ent->r.linked)
+			continue;
+
+		shiftedRockets[numShiftedRockets].entNum = i;
+		VectorCopy(ent->r.currentOrigin, shiftedRockets[numShiftedRockets].origin);
+		numShiftedRockets++;
+
+		if (G_RocketSentOrigin(i, time, origin)) {
+			VectorCopy(origin, ent->r.currentOrigin);
+			trap_LinkEntity(ent);
+		}
+		else {
+			trap_UnlinkEntity(ent);
+		}
+	}
+}
+
+static void G_UnTimeShiftRockets(void) {
+	int i;
+
+	for (i = 0; i < numShiftedRockets; i++) {
+		gentity_t *ent = &g_entities[shiftedRockets[i].entNum];
+
+		if (!G_IsFlyingRocket(ent))
+			continue; // gone in the meantime
+		VectorCopy(shiftedRockets[i].origin, ent->r.currentOrigin);
+		trap_LinkEntity(ent);
+	}
+	numShiftedRockets = 0;
+}
+
 /*
 =====================
 G_TimeShiftAllClients
@@ -516,7 +625,6 @@ except for "skip"
 =====================
 */
 #define UNLAGGED_FACTOR				(0.25)
-#define UNLAGGED_MAX_COMPENSATION	(500)
 void G_TimeShiftAllClients(int time, gentity_t *skip, qboolean timeshiftAnims) {
 	int			i;
 	gentity_t *ent;
@@ -632,6 +740,8 @@ except for "skip"
 void G_UnTimeShiftAllClients(gentity_t *skip, qboolean timeshiftAnims) {
 	int			i;
 	gentity_t *ent;
+
+	G_UnTimeShiftRockets();
 
 	if (!skip->client)
 		return;

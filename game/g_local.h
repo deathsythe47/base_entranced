@@ -1101,6 +1101,17 @@ typedef struct {
 } clientSent_t;
 #define MAX_UNLAGGED_SENT	(256)
 
+// the trajectories a rocket's snapshots carried, for g_unlaggedRockets; one entry per change.
+// a paused rocket changes every frame, so this has to span UNLAGGED_MAX_COMPENSATION at sv_fps 125
+#define MAX_ROCKET_TRAIL	(64)
+typedef struct {
+	int				count, head;
+	struct {
+		int				time; // level.time of the first frame that sent it
+		trajectory_t	pos;
+	} sent[MAX_ROCKET_TRAIL];
+} rocketTrail_t;
+
 // per-client carried tick deadlines
 enum { TICK_MEDIC, TICK_LAVA, TICK_HEAL, TICK_SUPPLY, TICK_SUPPLY_CMD, TICK_FORCE_SABERLOCK, TICK_CLIENT_SLOTS };
 
@@ -2138,6 +2149,7 @@ typedef struct {
 	int		lastThinkRealTime[MAX_CLIENTS];
 	int				unlaggedSentHead[MAX_CLIENTS];
 	clientSent_t	unlaggedSent[MAX_CLIENTS][MAX_UNLAGGED_SENT];
+	rocketTrail_t	rocketTrail[MAX_GENTITIES];
 
 	qboolean	randomizedTeams; // teams were randomized; this will be cleared after 1 tick
 
@@ -3836,6 +3848,10 @@ extern vmCvar_t		g_damageFixes;
 extern vmCvar_t		g_healWalkerWithAmmoCans;
 extern vmCvar_t    g_unlagged;
 extern vmCvar_t    g_unlaggedRewind;
+extern vmCvar_t    g_unlaggedRockets;
+qboolean G_IsRocket(const gentity_t *ent);
+void G_StoreRocketTrails(void);
+void G_TimeShiftRockets(gentity_t *shooter);
 extern vmCvar_t		g_friendlyFreeze;
 extern vmCvar_t		d_debugRegen;
 extern vmCvar_t		d_debugRegenPrintIngameClient;

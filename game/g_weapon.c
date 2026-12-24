@@ -548,16 +548,8 @@ qboolean G_CanDisruptify(gentity_t *ent)
 void SetRocketContents(int contents) {
 	for (int i = MAX_CLIENTS; i < ENTITYNUM_MAX_NORMAL; i++) {
 		gentity_t *ent = &g_entities[i];
-		if (!ent->inuse || !VALIDSTRING(ent->classname))
-			continue;
-		if (!Q_stricmp(ent->classname, "rocket_proj")) {
-		}
-		else if (!Q_stricmp(ent->classname, "vehicle_proj") && ent->s.weapon == WP_ROCKET_LAUNCHER) {
-		}
-		else {
-			continue;
-		}
-		ent->r.contents = contents;
+		if (G_IsRocket(ent))
+			ent->r.contents = contents;
 	}
 }
 
@@ -751,8 +743,10 @@ static void WP_DisruptorMainFire( gentity_t *ent )
 
 	qboolean compensate = ent && ent->client ? ent->client->sess.unlagged : qfalse;
 	qboolean ghoul2 = !!(d_projectileGhoul2Collision.integer);
-	if (g_unlagged.integer && compensate)
+	if (g_unlagged.integer && compensate) {
 		G_TimeShiftAllClients(G_UnlagTime(ent), ent, ghoul2);
+		G_TimeShiftRockets(ent);
+	}
 
 	ignore = ent->s.number;
 	traces = 0;
@@ -857,6 +851,8 @@ static void WP_DisruptorMainFire( gentity_t *ent )
 
 		if ((traceEnt->flags&FL_SHIELDED))
 		{//stopped cold
+			if (g_unlagged.integer && compensate)
+				G_UnTimeShiftAllClients(ent, ghoul2);
 			return;
 		}
 		else if (g_fixDodge.integer) { // reordered logic; attempt saber block before attempting dodge
@@ -1076,6 +1072,8 @@ void WP_DisruptorAltFire( gentity_t *ent )
 	int			traces = DISRUPTOR_ALT_TRACES;
 	qboolean	fullCharge = qfalse;
 	int			hits = 0, disintegrations = 0;
+	gentity_t	*rocketHit = NULL;
+	vec3_t		rocketHitSpot;
 	int			deathTorsoAnim[16] = { 0 }, deathLegsAnim[16] = { 0 }, deathClientNum[16] = { -1 }, numKilled = 0;
 
 	damage = DISRUPTOR_ALT_DAMAGE-30;
@@ -1149,8 +1147,10 @@ void WP_DisruptorAltFire( gentity_t *ent )
 
 	qboolean compensate =  ent && ent->client ? ent->client->sess.unlagged : qfalse;
 	qboolean ghoul2 = !!(d_projectileGhoul2Collision.integer);
-	if (g_unlagged.integer && compensate)
+	if (g_unlagged.integer && compensate) {
 		G_TimeShiftAllClients(G_UnlagTime(ent), ent, ghoul2);
+		G_TimeShiftRockets(ent);
+	}
 
 	int botAttempts = 0;
 	for (i = 0; i < traces; i++ )
@@ -1359,15 +1359,15 @@ void WP_DisruptorAltFire( gentity_t *ent )
 				 {
 					if ( traceEnt->takedamage )
 					{
-						if (g_damageFixes.integer & DAMAGEFIXES_ROCKET_HP && g_gametype.integer == GT_SIEGE &&
-							VALIDSTRING(traceEnt->classname) && (!Q_stricmp(traceEnt->classname, "rocket_proj") || (!Q_stricmp(traceEnt->classname, "vehicle_proj") && traceEnt->s.weapon == WP_ROCKET_LAUNCHER))) {
-							G_Damage(traceEnt, ent, ent, forward, tr.endpos, 9999999,
-								DAMAGE_NO_KNOCKBACK, MOD_DISRUPTOR_SNIPER);
+						if (G_IsRocket(traceEnt)) {
+							// its splash has to find the players where they are now; damaged after they are shifted back
+							rocketHit = traceEnt;
+							VectorCopy(tr.endpos, rocketHitSpot);
 						}
 						else {
+							G_Damage( traceEnt, ent, ent, forward, tr.endpos, damage, 
+									DAMAGE_NO_KNOCKBACK, MOD_DISRUPTOR_SNIPER );
 						}
-						G_Damage( traceEnt, ent, ent, forward, tr.endpos, damage, 
-								DAMAGE_NO_KNOCKBACK, MOD_DISRUPTOR_SNIPER );
 
 						tent = G_TempEntity( tr.endpos, EV_DISRUPTOR_HIT );
 						tent->s.eventParm = DirToByte( tr.plane.normal );
@@ -1498,6 +1498,12 @@ void WP_DisruptorAltFire( gentity_t *ent )
 			deadEnt->client->ps.torsoAnim = deathTorsoAnim[i];
 			deadEnt->client->ps.legsAnim = deathLegsAnim[i];
 		}
+	}
+
+	if (rocketHit) {
+		if (g_damageFixes.integer & DAMAGEFIXES_ROCKET_HP && g_gametype.integer == GT_SIEGE)
+			damage = 9999999;
+		G_Damage(rocketHit, ent, ent, forward, rocketHitSpot, damage, DAMAGE_NO_KNOCKBACK, MOD_DISRUPTOR_SNIPER);
 	}
 }
 
