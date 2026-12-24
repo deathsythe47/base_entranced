@@ -1582,7 +1582,7 @@ qboolean PM_AdjustAngleForWallJump( playerState_t *ps, usercmd_t *ucmd, qboolean
 					{
 						if (!ps->saberHolstered && pm->ps->clientNum < MAX_CLIENTS)
 							G_Sound(&g_entities[pm->ps->clientNum], CHAN_AUTO, level.clients[pm->ps->clientNum].saber[0].soundOff);
-						ps->saberHolstered = 2;
+						ps->saberHolstered = ( ps->saberHolstered & 1 ) ? 3 : 2; // keep the single style
 						PM_SetAnim( SETANIM_BOTH, BOTH_FORCEWALLRELEASE_FORWARD+(ps->legsAnim-BOTH_FORCEWALLHOLD_FORWARD), SETANIM_FLAG_OVERRIDE|SETANIM_FLAG_HOLD, 0 );
 						ps->legsTimer = ps->torsoTimer = 150;
 					}
@@ -6581,7 +6581,7 @@ static void PM_Weapon( void )
 			((veh->m_pVehicle && veh->m_pVehicle->m_pVehicleInfo->type == VH_WALKER) || (veh->m_pVehicle && veh->m_pVehicle->m_pVehicleInfo->type == VH_FIGHTER)) )
 		{//riding a walker/fighter
 			//keep saber off, do no weapon stuff at all!
-			pm->ps->saberHolstered = 2;
+			pm->ps->saberHolstered = ( pm->ps->saberHolstered & 1 ) ? 3 : 2; // keep the single style
 #ifdef QAGAME
 			pm->cmd.buttons &= ~(BUTTON_ATTACK|BUTTON_ALT_ATTACK);
 #else

@@ -9273,6 +9273,65 @@ int G_ItemUsable(playerState_t *ps, int forcedUse)
 
 void saberKnockDown(gentity_t *saberent, gentity_t *saberOwner, gentity_t *other);
 
+extern qboolean WP_SaberCanTurnOffSomeBlades( saberInfo_t *saber );
+
+// can this player pick single/both for a saber that is off?
+qboolean G_CanPickSaberStyleWhileOff( gentity_t *ent )
+{
+	saberInfo_t *saber;
+
+	if ( !g_saberStyleWhileOff.integer || ent->s.number >= MAX_CLIENTS )
+		return qfalse;
+
+	if ( ent->client->saber[0].model[0] && ent->client->saber[1].model[0] )
+		saber = &ent->client->saber[1];
+	else if ( ent->client->saber[0].numBlades > 1 )
+		saber = &ent->client->saber[0];
+	else
+		return qfalse;
+
+	if ( !WP_SaberCanTurnOffSomeBlades( saber ) || ( saber->saberFlags2 & SFL2_NO_MANUAL_DEACTIVATE ) )
+		return qfalse;
+
+	return (qboolean)!( saber->bladeStyle2Start > 0 && ( saber->saberFlags2 & SFL2_NO_MANUAL_DEACTIVATE2 ) );
+}
+
+// the saberHolstered value for turning the saber off; remembers the single style
+int G_SaberHolsteredState( gentity_t *ent )
+{
+	int cur = ent->client->ps.saberHolstered;
+
+	return ( cur == 1 || cur == 3 ) && G_CanPickSaberStyleWhileOff( ent ) ? 3 : 2;
+}
+
+static void PickSaberStyleWhileOff( gentity_t *ent )
+{
+	playerState_t *ps = &ent->client->ps;
+	qboolean dual = (qboolean)( ent->client->saber[1].model[0] != 0 );
+
+	if ( ps->saberInFlight || !G_CanPickSaberStyleWhileOff( ent ) )
+		return;
+
+	if ( ps->saberHolstered == 2 )
+	{
+		ps->saberHolstered = 3;
+		if ( dual )
+			ps->fd.saberAnimLevel = SS_FAST;
+		else if ( ent->client->saber[0].singleBladeStyle != SS_NONE )
+			ps->fd.saberAnimLevel = ent->client->saber[0].singleBladeStyle;
+	}
+	else
+	{
+		ps->saberHolstered = 2;
+		if ( dual )
+			ps->fd.saberAnimLevel = SS_DUAL;
+		else if ( ps->fd.saberAnimLevelBase == SS_STAFF || ( g_gametype.integer == GT_SIEGE && ent->client->siegeClass != -1 &&
+			( bgSiegeClasses[ent->client->siegeClass].saberStance & ( 1 << SS_STAFF ) ) ) )
+			ps->fd.saberAnimLevel = SS_STAFF;
+	}
+	ent->client->saberCycleQueue = 0;
+}
+
 void Cmd_ToggleSaber_f(gentity_t *ent)
 {
 	if (ent->client->ps.fd.forceGripCripple)
@@ -9322,21 +9381,21 @@ void Cmd_ToggleSaber_f(gentity_t *ent)
 
 	if (ent->client && ent->client->ps.weaponTime < 1)
 	{
-		if (ent->client->ps.saberHolstered == 2)
+		if (ent->client->ps.saberHolstered >= 2)
 		{
-			ent->client->ps.saberHolstered = 0;
+			ent->client->ps.saberHolstered = BG_SaberUnholsteredState( ent->client->ps.saberHolstered );
 			if (ent->client->saber[0].soundOn)
 			{
 				G_Sound(ent, CHAN_AUTO, ent->client->saber[0].soundOn);
 			}
-			if (ent->client->saber[1].soundOn)
+			if (ent->client->saber[1].soundOn && !ent->client->ps.saberHolstered)
 			{
 				G_Sound(ent, CHAN_AUTO, ent->client->saber[1].soundOn);
 			}
 		}
 		else
 		{
-			ent->client->ps.saberHolstered = 2;
+			ent->client->ps.saberHolstered = G_SaberHolsteredState( ent );
 			if (ent->client->saber[0].soundOff)
 			{
 				G_Sound(ent, CHAN_AUTO, ent->client->saber[0].soundOff);
@@ -9354,7 +9413,6 @@ void Cmd_ToggleSaber_f(gentity_t *ent)
 
 extern vmCvar_t		d_saberStanceDebug;
 
-extern qboolean WP_SaberCanTurnOffSomeBlades( saberInfo_t *saber );
 void Cmd_SaberAttackCycle_f(gentity_t *ent)
 {
 	int selectLevel = 0;
@@ -9370,6 +9428,12 @@ void Cmd_SaberAttackCycle_f(gentity_t *ent)
 			return;
 		if (TryTossAmmoPack(ent, qtrue))
 			return;
+	}
+
+	if (ent->client->ps.weapon == WP_SABER && ent->client->ps.saberHolstered >= 2 && G_CanPickSaberStyleWhileOff(ent))
+	{
+		PickSaberStyleWhileOff(ent);
+		return;
 	}
 
 	if (ent->client->saber[0].model[0] && ent->client->saber[1].model[0])

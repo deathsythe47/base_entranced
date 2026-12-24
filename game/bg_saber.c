@@ -2763,6 +2763,13 @@ qboolean PM_SwimmingAnim( int anim );
 int PM_SaberBounceForAttack( int move );
 qboolean BG_SuperBreakLoseAnim( int anim );
 qboolean BG_SuperBreakWinAnim( int anim );
+
+// saberHolstered: 0 all blades lit, 1 only the first, 2 off, 3 off with the single style picked
+int BG_SaberUnholsteredState( int saberHolstered )
+{
+	return saberHolstered == 3 ? 1 : 0;
+}
+
 void PM_WeaponLightsaber(void)
 {
 	int			addTime;
@@ -2791,9 +2798,9 @@ void PM_WeaponLightsaber(void)
 					if ( PM_CanDoRollStab() && ShittySaberMoveEnabled(SHITTYSABERMOVE_STAB) )
 					{
 						//make sure the saber is on for this move!
-						if ( pm->ps->saberHolstered == 2 )
+						if ( pm->ps->saberHolstered >= 2 )
 						{//all the way off
-							pm->ps->saberHolstered = 0;
+							pm->ps->saberHolstered = BG_SaberUnholsteredState( pm->ps->saberHolstered );
 							PM_AddEvent(EV_SABER_UNHOLSTER);
 						}
 						PM_SetSaberMove( LS_ROLL_STAB );
@@ -2898,7 +2905,7 @@ void PM_WeaponLightsaber(void)
 			{
 				if (!pm->ps->m_iVehicleNum)
 				{ //don't let em unholster the saber by attacking while on vehicle
-					pm->ps->saberHolstered = 0;
+					pm->ps->saberHolstered = BG_SaberUnholsteredState( pm->ps->saberHolstered );
 					PM_AddEvent(EV_SABER_UNHOLSTER);
 				}
 				else

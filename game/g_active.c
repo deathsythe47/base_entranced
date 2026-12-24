@@ -2865,7 +2865,7 @@ void G_SetTauntAnim( gentity_t *ent, int taunt )
 					{//turn off first
 						G_Sound( ent, CHAN_WEAPON, ent->client->saber[0].soundOff );
 					}
-					ent->client->ps.saberHolstered = 2;
+					ent->client->ps.saberHolstered = G_SaberHolsteredState( ent );
 					anim = BOTH_GESTURE1;
 					break;
 				case SS_MEDIUM:
@@ -2880,7 +2880,7 @@ void G_SetTauntAnim( gentity_t *ent, int taunt )
 					{//turn on second saber
 						G_Sound( ent, CHAN_WEAPON, ent->client->saber[1].soundOn );
 					}
-					else if ( ent->client->ps.saberHolstered == 2 && ent->client->ps.weapon == WP_SABER)
+					else if ( ent->client->ps.saberHolstered >= 2 && ent->client->ps.weapon == WP_SABER)
 					{//turn on first
 						G_Sound( ent, CHAN_WEAPON, ent->client->saber[0].soundOn );
 					}
@@ -2923,7 +2923,7 @@ void G_SetTauntAnim( gentity_t *ent, int taunt )
 			{//turn off first
 				G_Sound( ent, CHAN_WEAPON, ent->client->saber[0].soundOff );
 			}
-			ent->client->ps.saberHolstered = 2;
+			ent->client->ps.saberHolstered = G_SaberHolsteredState( ent );
 			break;
 		case TAUNT_MEDITATE:
 			if ( ent->client->saber[0].meditateAnim != -1 )
@@ -2950,7 +2950,7 @@ void G_SetTauntAnim( gentity_t *ent, int taunt )
 			{//turn off first
 				G_Sound( ent, CHAN_WEAPON, ent->client->saber[0].soundOff );
 			}
-			ent->client->ps.saberHolstered = 2;
+			ent->client->ps.saberHolstered = G_SaberHolsteredState( ent );
 			break;
 		case TAUNT_FLOURISH:
 				if ( ent->client->ps.saberHolstered == 1 
@@ -2959,7 +2959,7 @@ void G_SetTauntAnim( gentity_t *ent, int taunt )
 				{//turn on second saber
 					G_Sound( ent, CHAN_WEAPON, ent->client->saber[1].soundOn);
 				}
-				else if ( ent->client->ps.saberHolstered == 2 && ent->client->ps.weapon == WP_SABER)
+				else if ( ent->client->ps.saberHolstered >= 2 && ent->client->ps.weapon == WP_SABER)
 				{//turn on first
 					G_Sound( ent, CHAN_WEAPON, ent->client->saber[0].soundOn );
 				}
@@ -3036,7 +3036,7 @@ void G_SetTauntAnim( gentity_t *ent, int taunt )
 					{//turn on second saber
 						G_Sound( ent, CHAN_WEAPON, ent->client->saber[1].soundOn );
 					}
-					else if ( ent->client->ps.saberHolstered == 2 && ent->client->ps.weapon == WP_SABER)
+					else if ( ent->client->ps.saberHolstered >= 2 && ent->client->ps.weapon == WP_SABER)
 					{//turn on first
 						G_Sound( ent, CHAN_WEAPON, ent->client->saber[0].soundOn );
 					}
@@ -3305,6 +3305,13 @@ static void ClientThink_real2( gentity_t *ent ) {
 
 	if (!(client->ps.pm_flags & PMF_FOLLOW))
 	{
+		qboolean singleStyle;
+
+		// the saber may have changed since the style was picked
+		if ( client->ps.saberHolstered == 3 && !G_CanPickSaberStyleWhileOff( ent ) )
+			client->ps.saberHolstered = 2;
+		singleStyle = (qboolean)( client->ps.saberHolstered == 1 || client->ps.saberHolstered == 3 );
+
 		if (g_gametype.integer == GT_SIEGE &&
 			client->siegeClass != -1 &&
 			bgSiegeClasses[client->siegeClass].saberStance)
@@ -3318,14 +3325,14 @@ static void ClientThink_real2( gentity_t *ent ) {
 					if (bgSiegeClasses[client->siegeClass].saberStance & (1 << i))
 					{
 						if (i == SS_DUAL 
-							&& client->ps.saberHolstered == 1 )
+							&& singleStyle )
 						{//one saber should be off, adjust saberAnimLevel accordinly
 							client->ps.fd.saberAnimLevelBase = i;
 							client->ps.fd.saberAnimLevel = SS_FAST;
 							client->ps.fd.saberDrawAnimLevel = client->ps.fd.saberAnimLevel;
 						}
 						else if ( i == SS_STAFF
-							&& client->ps.saberHolstered == 1 
+							&& singleStyle 
 							&& client->saber[0].singleBladeStyle != SS_NONE)
 						{//one saber or blade should be off, adjust saberAnimLevel accordinly
 							client->ps.fd.saberAnimLevelBase = i;
@@ -3346,7 +3353,7 @@ static void ClientThink_real2( gentity_t *ent ) {
 		}
 		else if (client->saber[0].model[0] && client->saber[1].model[0])
 		{ //with two sabs always use akimbo style
-			if ( client->ps.saberHolstered == 1 )
+			if ( singleStyle )
 			{//one saber should be off, adjust saberAnimLevel accordinly
 				client->ps.fd.saberAnimLevelBase = SS_DUAL;
 				client->ps.fd.saberAnimLevel = SS_FAST;
@@ -3369,7 +3376,7 @@ static void ClientThink_real2( gentity_t *ent ) {
 			}
 			if ( client->ps.fd.saberAnimLevelBase == SS_STAFF )
 			{//using staff style
-				if ( client->ps.saberHolstered == 1 
+				if ( singleStyle 
 					&& client->saber[0].singleBladeStyle != SS_NONE)
 				{//one blade should be off, adjust saberAnimLevel accordinly
 					client->ps.fd.saberAnimLevel = client->saber[0].singleBladeStyle;
@@ -4536,13 +4543,14 @@ static void ClientThink_real2( gentity_t *ent ) {
 						&& duelAgainst->client->ps.saberHolstered 
 						&& duelAgainst->client->ps.duelTime){
 
-						duelAgainst->client->ps.saberHolstered = 0;
+						if (duelAgainst->client->ps.saberHolstered != 1 || !g_saberStyleWhileOff.integer)
+							duelAgainst->client->ps.saberHolstered = BG_SaberUnholsteredState( duelAgainst->client->ps.saberHolstered );
 
 						if (duelAgainst->client->saber[0].soundOn)
 						{
 							G_Sound(duelAgainst, CHAN_AUTO, duelAgainst->client->saber[0].soundOn);
 						}
-						if (duelAgainst->client->saber[1].soundOn)
+						if (duelAgainst->client->saber[1].soundOn && !duelAgainst->client->ps.saberHolstered)
 						{
 							G_Sound(duelAgainst, CHAN_AUTO, duelAgainst->client->saber[1].soundOn);
 						}
