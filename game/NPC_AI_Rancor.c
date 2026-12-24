@@ -46,6 +46,7 @@ void NPC_Rancor_Precache( void )
 	}
 	G_SoundIndex( "sound/chars/rancor/swipehit.wav" );
 	G_SoundIndex( "sound/chars/rancor/chomp.wav" );
+	G_RancorGibPrecache();
 }
 
 
@@ -962,8 +963,9 @@ void Rancor_Attack( float distance, qboolean doCharge )
 					G_Damage( victim, NPC, NPC, vec3_origin, victim->r.currentOrigin, Q_irand( 25, 40 ), DAMAGE_NO_ARMOR|DAMAGE_NO_KNOCKBACK, MOD_MELEE );
 					if ( victim->health <= 0 )
 					{//killed him
-						//make it look like we bit his head off
-						G_Dismember( victim, NPC, victim->r.currentOrigin, G2_MODELPART_HEAD, 90, 0, victim->client->ps.torsoAnim, qtrue);
+						//make it look like we bit his head off (g_rancorGib: he comes apart at the last bite instead)
+						if ( !G_CanRancorGib( victim ) )
+							G_Dismember( victim, NPC, victim->r.currentOrigin, G2_MODELPART_HEAD, 90, 0, victim->client->ps.torsoAnim, qtrue);
 						victim->client->ps.forceHandExtend = HANDEXTEND_NONE;
 						victim->client->ps.forceHandExtendTime = 0;
 						NPC_SetAnim( victim, SETANIM_BOTH, BOTH_SWIM_IDLE1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD );
@@ -983,8 +985,8 @@ void Rancor_Attack( float distance, qboolean doCharge )
 				for ( v = 0; v < victims; v++ )
 				{
 					gentity_t *victim = victimList[v];
-					//cut in half
-					if ( victim->client )
+					//cut in half (g_rancorGib: he comes apart at the last bite instead)
+					if ( victim->client && !G_CanRancorGib( victim ) )
 					{
 						G_Dismember( victim, NPC, victim->r.currentOrigin, G2_MODELPART_WAIST, 90, 0, victim->client->ps.torsoAnim, qtrue);
 					}
@@ -1030,7 +1032,8 @@ void Rancor_Attack( float distance, qboolean doCharge )
 					if ( victim->health > 0 )
 					{
 						//cut in half
-						G_Dismember( victim, NPC, victim->r.currentOrigin, G2_MODELPART_WAIST, 90, 0, victim->client->ps.torsoAnim, qtrue);
+						if ( !G_CanRancorGib( victim ) )
+							G_Dismember( victim, NPC, victim->r.currentOrigin, G2_MODELPART_WAIST, 90, 0, victim->client->ps.torsoAnim, qtrue);
 						//KILL
 						G_Damage( victim, NPC, NPC, vec3_origin, victim->r.currentOrigin, (v || !NPC->enemy ? victim->health : NPC->enemy->health)+10, DAMAGE_NO_PROTECTION|DAMAGE_NO_ARMOR|DAMAGE_NO_KNOCKBACK|DAMAGE_NO_HIT_LOC, MOD_MELEE );//, HL_NONE );
 						victim->client->ps.forceHandExtend = HANDEXTEND_NONE;
@@ -1040,6 +1043,7 @@ void Rancor_Attack( float distance, qboolean doCharge )
 					}
 					if ( victim->client )
 					{//*sigh*, can't get tags right, just remove them?
+						G_RancorGib( victim, NPC );
 						victim->client->ps.eFlags |= EF_NODRAW;
 					}
 				}

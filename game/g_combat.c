@@ -3914,6 +3914,153 @@ void LimbThink( gentity_t *ent )
 extern qboolean BG_GetRootSurfNameWithVariant( void *ghoul2, const char *rootSurfName, char *returnSurfName, int returnSize );
 #include "namespace_end.h"
 
+static gentity_t *rancorGibber = NULL; // the rancor whose victim is coming apart right now
+
+#define RANCORGIB_CUT_EFFECT	"saber/blood_sparks_mp"
+#define RANCORGIB_SETTLE_MSEC	150
+#define RANCORGIB_MOUTH_DIST	40 // pieces start at least this far in front of the rancor's middle
+
+// moves spot up to the floor between start and spot
+static qboolean RancorGibOnFloor(gentity_t *ent, const vec3_t start, vec3_t spot)
+{
+	trace_t tr;
+
+	trap_Trace(&tr, start, ent->r.mins, ent->r.maxs, spot, ent->s.number, ent->clipmask);
+	if (tr.startsolid || tr.allsolid || tr.fraction == 1.0f || tr.plane.normal[2] <= 0.7f)
+		return qfalse;
+	VectorCopy(tr.endpos, spot);
+	return qtrue;
+}
+
+// a piece of an eaten player: ballistic, bounces at half speed, rests on floors, freed at the stock limb lifetime
+static void RancorGibLimbThink(gentity_t *ent)
+{
+	float ahead;
+	vec3_t origin, vel, spot;
+	trace_t tr;
+
+	if (ent->speed < level.time) {
+		G_FreeEntity(ent);
+		return;
+	}
+	ent->nextthink = level.time;
+	if (ent->s.pos.trType == TR_STATIONARY)
+		return;
+
+	BG_EvaluateTrajectory(&ent->s.pos, level.time, origin);
+	BG_EvaluateTrajectory(&ent->s.apos, level.time, ent->r.currentAngles);
+	trap_Trace(&tr, ent->r.currentOrigin, ent->r.mins, ent->r.maxs, origin, ent->s.number, ent->clipmask);
+	if (tr.startsolid || tr.allsolid) {
+		G_SetOrigin(ent, ent->r.currentOrigin);
+	}
+	else {
+		VectorCopy(tr.endpos, ent->r.currentOrigin);
+		if (tr.fraction < 1.0f) {
+			int hitTime = level.previousTime + (int)((level.time - level.previousTime) * tr.fraction);
+
+			if (hitTime < ent->s.pos.trTime)
+				hitTime = ent->s.pos.trTime;
+			BG_EvaluateTrajectoryDelta(&ent->s.pos, hitTime, vel);
+			if (tr.plane.normal[2] > 0.1f && tr.plane.normal[2] <= 0.7f) { // too steep to rest on: slide down
+				BG_EvaluateTrajectoryDelta(&ent->s.pos, level.time, vel); // or gravity never adds up while touching it
+				VectorMA(vel, -1.5f * DotProduct(vel, tr.plane.normal), tr.plane.normal, vel);
+			}
+			else {
+				VectorMA(vel, -2 * DotProduct(vel, tr.plane.normal), tr.plane.normal, vel);
+				VectorScale(vel, 0.5f, vel);
+				ahead = DotProduct(vel, ent->movedir);
+				if (ahead < 0) // don't bounce back behind the rancor
+					VectorMA(vel, -ahead, ent->movedir, vel);
+			}
+			if (tr.fraction < 0.01f) { // caught on an edge: nudge it off
+				trace_t off;
+
+				VectorMA(tr.endpos, 2, tr.plane.normal, spot);
+				trap_Trace(&off, tr.endpos, ent->r.mins, ent->r.maxs, spot, ent->s.number, ent->clipmask);
+				if (!off.startsolid && !off.allsolid) {
+					VectorCopy(off.endpos, tr.endpos);
+					VectorCopy(off.endpos, ent->r.currentOrigin);
+				}
+			}
+			VectorCopy(tr.endpos, spot);
+			spot[2] -= 4;
+			if (tr.plane.normal[2] > 0.7f && VectorLength(vel) < 60 && RancorGibOnFloor(ent, tr.endpos, spot)) {
+				G_SetOrigin(ent, spot);
+			}
+			else {
+				VectorCopy(vel, ent->s.pos.trDelta);
+				VectorCopy(tr.endpos, ent->s.pos.trBase);
+				ent->s.pos.trTime = level.time;
+			}
+		}
+	}
+	if (ent->s.pos.trType == TR_STATIONARY) { // came to rest
+		// the pieces come from a body in a lying death pose, so level angles lay them flat instead of standing in the floor
+		const float pitch = AngleNormalize180(ent->r.currentAngles[PITCH]), flat = fabs(pitch) <= 90 ? 0 : (pitch < 0 ? -180 : 180);
+
+		VectorCopy(ent->r.currentAngles, ent->s.apos.trBase);
+		VectorClear(ent->s.apos.trDelta);
+		ent->s.apos.trType = TR_STATIONARY;
+		if (ent->s.modelGhoul2 != G2_MODELPART_HEAD) {
+			ent->s.apos.trType = TR_LINEAR_STOP;
+			ent->s.apos.trTime = level.time;
+			ent->s.apos.trDuration = RANCORGIB_SETTLE_MSEC;
+			ent->s.apos.trDelta[PITCH] = (flat - pitch) * 1000 / RANCORGIB_SETTLE_MSEC;
+			ent->r.currentAngles[PITCH] = flat;
+		}
+	}
+	trap_LinkEntity(ent);
+}
+
+// a real trajectory instead of ExPhys steps, so clients draw it smoothly. aimed at a random spot in front of the rancor
+static void G_RancorGibLaunch(gentity_t *limb, gentity_t *rancor)
+{
+	const float facing = rancor->client->ps.viewangles[YAW], landYaw = DEG2RAD(facing + flrand(-45, 45)), landDist = flrand(100, 190);
+	const float lift = flrand(40, 120);
+	const vec3_t forward = { cos(DEG2RAD(facing)), sin(DEG2RAD(facing)), 0 };
+	float ahead, height, airTime;
+	vec3_t start, mouth, up = { -90, 0, 0 };
+	trace_t tr;
+
+	// part of the body can hang behind the mouth
+	VectorSubtract(limb->r.currentOrigin, rancor->r.currentOrigin, mouth);
+	ahead = DotProduct(mouth, forward);
+	VectorCopy(limb->r.currentOrigin, mouth);
+	if (ahead < RANCORGIB_MOUTH_DIST)
+		VectorMA(mouth, RANCORGIB_MOUTH_DIST - ahead, forward, mouth);
+
+	// the mouth can poke into a wall: start from the nearest free spot on the way there from the rancor's middle
+	VectorCopy(rancor->r.currentOrigin, start);
+	start[2] = Com_Clamp(rancor->r.absmin[2] + 8, rancor->r.absmax[2] - 8, mouth[2]);
+	trap_Trace(&tr, start, limb->r.mins, limb->r.maxs, mouth, rancor->s.number, limb->clipmask);
+	if (tr.startsolid || tr.allsolid) {
+		VectorCopy(rancor->r.currentOrigin, start);
+		trap_Trace(&tr, start, limb->r.mins, limb->r.maxs, mouth, rancor->s.number, limb->clipmask);
+	}
+	G_SetOrigin(limb, tr.endpos);
+
+	VectorCopy(forward, limb->movedir);
+	limb->s.userInt3 = 1; // clients show it whatever their cg_dismember
+	limb->s.pos.trType = TR_GRAVITY;
+	limb->s.pos.trTime = level.time;
+	height = tr.endpos[2] - rancor->r.absmin[2];
+	if (height < 0)
+		height = 0;
+	airTime = (lift + sqrt(lift * lift + 2 * DEFAULT_GRAVITY * height)) / DEFAULT_GRAVITY;
+	VectorSet(limb->s.pos.trDelta,
+		(rancor->r.currentOrigin[0] + cos(landYaw) * landDist - tr.endpos[0]) / airTime,
+		(rancor->r.currentOrigin[1] + sin(landYaw) * landDist - tr.endpos[1]) / airTime, lift);
+	limb->s.apos.trType = TR_LINEAR;
+	limb->s.apos.trTime = level.time;
+	VectorSet(limb->s.apos.trDelta, flrand(90, 240) * (rand() & 1 ? 1 : -1), flrand(90, 240) * (rand() & 1 ? 1 : -1), 0);
+
+	VectorClear(limb->epVelocity);
+	limb->physicsObject = qfalse; // RancorGibLimbThink moves it, not G_RunItem
+	limb->think = RancorGibLimbThink;
+	limb->nextthink = level.time;
+	G_PlayEffectID(G_EffectIndex(RANCORGIB_CUT_EFFECT), limb->r.currentOrigin, up);
+}
+
 void G_Dismember( gentity_t *ent, gentity_t *enemy, vec3_t point, int limbType, float limbRollBase, float limbPitchBase, int deathAnim, qboolean postDeath )
 {
 	vec3_t	newPoint, dir, vel;
@@ -4090,7 +4237,47 @@ void G_Dismember( gentity_t *ent, gentity_t *enemy, vec3_t point, int limbType, 
 	limb->s.customRGBA[2] = ent->s.customRGBA[2];
 	limb->s.customRGBA[3] = ent->s.customRGBA[3];
 
+	if (rancorGibber)
+		G_RancorGibLaunch(limb, rancorGibber);
+
 	trap_LinkEntity( limb );
+}
+
+qboolean G_CanRancorGib(gentity_t *victim)
+{
+	return (qboolean)(g_rancorGib.integer && victim->client && victim->ghoul2 && victim->localAnimIndex <= 1);
+}
+
+void G_RancorGibPrecache(void)
+{
+	G_EffectIndex(RANCORGIB_CUT_EFFECT);
+}
+
+// the rancor's last bite: three to five random pieces of the victim fall out of its mouth. it ate the rest, always
+// including the torso.
+void G_RancorGib(gentity_t *victim, gentity_t *rancor)
+{
+	int parts[] = { G2_MODELPART_HEAD, G2_MODELPART_LARM, G2_MODELPART_RARM, G2_MODELPART_LLEG, G2_MODELPART_RLEG };
+	const int numParts = (int)(sizeof(parts) / sizeof(parts[0])), numFalling = Q_irand(3, 5);
+	vec3_t boltPoint;
+	int i;
+
+	if (!G_CanRancorGib(victim))
+		return;
+	if (Q_irand(0, 1))
+		parts[2] = G2_MODELPART_RHAND; // the rest of that arm got eaten
+
+	rancorGibber = rancor;
+	for (i = 0; i < numFalling; i++) {
+		const int pick = Q_irand(i, numParts - 1), part = parts[pick];
+		parts[pick] = parts[i];
+		parts[i] = part;
+		G_GetDismemberBolt(victim, boltPoint, part);
+		G_Dismember(victim, rancor, boltPoint, part, 90, 0, victim->client->ps.torsoAnim, qtrue);
+	}
+	rancorGibber = NULL;
+
+	victim->client->noCorpse = qtrue; // nothing left to leave behind on respawn
 }
 
 void DismembermentTest(gentity_t *self)
