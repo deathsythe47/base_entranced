@@ -170,18 +170,30 @@ idealclass - if specified, this spawn point will be considered
 entry in the .scl (siege class) file.
 Targets will be fired when someone spawns in on them.
 */
-// the toy map is close to the entity limit: only the first 10 spawn points of each targetname are kept
-#define TOY_SPAWNS_PER_GROUP	10
+// the toy map is close to the entity limit: only the first TOY_SPAWNS_PER_GROUP spawn points of each targetname stay
+// entities; the next ones up to TOY_SPAWNS_MAX are kept as positions (SelectRandomTeamSpawnPoint)
 static qboolean G_ToySpawnOverLimit(gentity_t *ent) {
 	int i;
 
 	if (level.siegeMap != SIEGEMAP_TOY || !VALIDSTRING(ent->targetname))
 		return qfalse;
 	for (i = 0; i < 32; i++) {
-		if (!level.toySpawnGroup[i][0])
+		if (!level.toySpawnGroup[i][0]) {
 			Q_strncpyz(level.toySpawnGroup[i], ent->targetname, sizeof(level.toySpawnGroup[i]));
-		if (!Q_stricmp(level.toySpawnGroup[i], ent->targetname))
-			return (qboolean)(++level.toySpawnGroupCount[i] > TOY_SPAWNS_PER_GROUP);
+			level.toySpawnGroupFirst[i] = ent->s.number;
+		}
+		if (!Q_stricmp(level.toySpawnGroup[i], ent->targetname)) {
+			int n = ++level.toySpawnGroupCount[i];
+			if (n <= TOY_SPAWNS_PER_GROUP)
+				return qfalse;
+			if (n <= TOY_SPAWNS_MAX && level.numToyExtraSpawns < MAX_TOY_EXTRA_SPAWNS) {
+				VectorCopy(ent->s.origin, level.toyExtraSpawn[level.numToyExtraSpawns].origin);
+				VectorCopy(ent->s.angles, level.toyExtraSpawn[level.numToyExtraSpawns].angles);
+				level.toyExtraSpawn[level.numToyExtraSpawns].group = i;
+				level.numToyExtraSpawns++;
+			}
+			return qtrue;
+		}
 	}
 	return qfalse;
 }
@@ -558,13 +570,17 @@ SpotWouldTelefrag
 ================
 */
 qboolean SpotWouldTelefrag( gentity_t *spot ) {
+	return SpotWouldTelefragAt( spot->s.origin );
+}
+
+qboolean SpotWouldTelefragAt( const vec3_t origin ) {
 	int			i, num;
 	int			touch[MAX_GENTITIES];
 	gentity_t	*hit;
 	vec3_t		mins, maxs;
 
-	VectorAdd( spot->s.origin, playerMins, mins );
-	VectorAdd( spot->s.origin, playerMaxs, maxs );
+	VectorAdd( origin, playerMins, mins );
+	VectorAdd( origin, playerMaxs, maxs );
 
 	// spawn logic can move player a bit above, we need to be more strict
 	maxs[2] += 9;
@@ -959,7 +975,7 @@ void InitBodyQue (void) {
 	gentity_t	*ent;
 
 	level.bodyQueIndex = 0;
-	for (i=0; i < (level.siegeMap == SIEGEMAP_TOY ? 8 : Com_Clampi(8, 64, g_corpseLimit.integer)); i++) { // toy map: close to the entity limit
+	for (i=0; i < Com_Clampi(8, 64, g_corpseLimit.integer); i++) {
 		ent = G_Spawn();
 		ent->classname = "bodyque";
 		ent->neverFree = qtrue;
@@ -1015,7 +1031,7 @@ static qboolean CopyToBodyQue( gentity_t *ent ) {
 
 	// grab a body que and cycle to the next one
 	body = level.bodyQue[ level.bodyQueIndex ];
-	level.bodyQueIndex = (level.bodyQueIndex + 1) % (level.siegeMap == SIEGEMAP_TOY ? 8 : Com_Clampi(8, 64, g_corpseLimit.integer));
+	level.bodyQueIndex = (level.bodyQueIndex + 1) % Com_Clampi(8, 64, g_corpseLimit.integer);
 
 	trap_UnlinkEntity (body);
 	body->s = ent->s;

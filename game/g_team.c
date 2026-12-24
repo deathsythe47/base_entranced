@@ -1304,7 +1304,26 @@ gentity_t *SelectRandomTeamSpawnPoint( int teamstate, team_t team, int siegeClas
 		}
 	}
 
-	if ( !count ) {	// no valid spot
+	// siege_toy: with more than TOY_SPAWNS_PER_GROUP players on the team, the extra points kept as positions count too,
+	// each enabled with its group (the group's first point)
+	int extras[MAX_TOY_EXTRA_SPAWNS], numExtras = 0;
+	level.toySpawnUseOverride = qfalse;
+	if (level.siegeMap == SIEGEMAP_TOY && mustBeEnabled && level.numToyExtraSpawns) {
+		int onTeam = 0;
+		for (int i = 0; i < MAX_CLIENTS; i++) {
+			if (level.clients[i].pers.connected != CON_DISCONNECTED && level.clients[i].sess.sessionTeam == team)
+				onTeam++;
+		}
+		for (int i = 0; onTeam > TOY_SPAWNS_PER_GROUP && i < level.numToyExtraSpawns; i++) {
+			const gentity_t *first = &g_entities[level.toySpawnGroupFirst[level.toyExtraSpawn[i].group]];
+			if (!first->inuse || !first->genericValue1 || !VALIDSTRING(first->classname) || Q_stricmp(first->classname, classname) ||
+				SpotWouldTelefragAt(level.toyExtraSpawn[i].origin))
+				continue;
+			extras[numExtras++] = i;
+		}
+	}
+
+	if ( !count && !numExtras ) {	// no valid spot
 		return G_Find( NULL, FOFS(classname), classname);
 	}
 
@@ -1331,7 +1350,14 @@ gentity_t *SelectRandomTeamSpawnPoint( int teamstate, team_t team, int siegeClas
 		}
 	}
 
-	selection = rand() % count;
+	selection = rand() % (count + numExtras);
+	if (selection >= count) {
+		const int e = extras[selection - count];
+		level.toySpawnUseOverride = qtrue;
+		VectorCopy(level.toyExtraSpawn[e].origin, level.toySpawnOverrideOrigin);
+		VectorCopy(level.toyExtraSpawn[e].angles, level.toySpawnOverrideAngles);
+		return &g_entities[level.toySpawnGroupFirst[level.toyExtraSpawn[e].group]]; // its targets and flags
+	}
 	return spots[ selection ];
 }
 
@@ -1466,6 +1492,14 @@ gentity_t *SelectSiegeSpawnPoint ( int siegeClass, team_t team, int teamstate, v
 	if (!spot) {
 		SpeedRunModeRuined("SelectSiegeSpawnPoint: !spot");
 		return SelectSpawnPoint( vec3_origin, origin, angles, team );
+	}
+
+	if (level.toySpawnUseOverride) {
+		level.toySpawnUseOverride = qfalse;
+		VectorCopy(level.toySpawnOverrideOrigin, origin);
+		origin[2] += 9;
+		VectorCopy(level.toySpawnOverrideAngles, angles);
+		return spot;
 	}
 
 	VectorCopy (spot->s.origin, origin);

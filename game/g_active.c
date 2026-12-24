@@ -1791,7 +1791,7 @@ void ClientEvents( gentity_t *ent, int oldEventSequence ) {
 				else
 				{
 					if (g_gametype.integer == GT_SIEGE &&
-						delta > 60 && level.siegeMap != SIEGEMAP_TOY) // toy: furniture-sized drops, action figures bounce
+						delta > 60)
 					{ //longer falls hurt more
 						damage = delta*1; //good enough for now, I guess
 					}
@@ -5747,7 +5747,7 @@ void ClientThink( int clientNum,usercmd_t *ucmd ) {
 	{
 		trap_GetUsercmd( clientNum, &ent->client->pers.cmd );
 		if (!(ent->r.svFlags & SVF_BOT))
-			G_ToyFilterInvensel(ent);
+			G_FilterInvensel(ent);
 	}
 
 	// mark the time we got info, so we can display the

@@ -1803,6 +1803,12 @@ typedef struct {
 	int knockTime;
 } toyEndFigure_t;
 
+// the toy map keeps this many spawn points of each targetname as entities; with more players than that on a team the
+// rest, up to TOY_SPAWNS_MAX, are used too
+#define TOY_SPAWNS_PER_GROUP	10
+#define TOY_SPAWNS_MAX			16
+#define MAX_TOY_EXTRA_SPAWNS	(32 * (TOY_SPAWNS_MAX - TOY_SPAWNS_PER_GROUP))
+
 typedef struct {
 	struct gclient_s	*clients;		// [maxclients]
 
@@ -2159,6 +2165,14 @@ typedef struct {
 	int toyRancorGoneTime, toyRancorCheckTime; // when the live rancor was first missed; the next check
 	char toySpawnGroup[32][MAX_QPATH]; // the toy map keeps TOY_SPAWNS_PER_GROUP spawn points of each targetname (entity slots)
 	int toySpawnGroupCount[32];
+	int toySpawnGroupFirst[32]; // entity number of each group's first spawn point
+	struct {
+		vec3_t origin, angles;
+		int group;
+	} toyExtraSpawn[MAX_TOY_EXTRA_SPAWNS]; // the toy map's spawn points past TOY_SPAWNS_PER_GROUP, up to TOY_SPAWNS_MAX, kept as positions
+	int numToyExtraSpawns;
+	qboolean toySpawnUseOverride; // SelectRandomTeamSpawnPoint picked an extra point: spawn at these instead of the returned entity's
+	vec3_t toySpawnOverrideOrigin, toySpawnOverrideAngles;
 	qboolean toyTrimDone;
 	vec3_t toyRancorBoxMins, toyRancorBoxMaxs;
 	struct {
@@ -2201,8 +2215,8 @@ typedef struct {
 
 // g_items.c
 qboolean G_HasMoreShields(gentity_t *ent);
-void G_ToyKeepItem(gentity_t *ent, int tag);
-void G_ToyFilterInvensel(gentity_t *ent);
+void G_KeepItem(gentity_t *ent, int tag);
+void G_FilterInvensel(gentity_t *ent);
 void G_SpawnInShield(gentity_t *ent);
 void G_ToyBurnFrame(void);
 void G_ToyFlameFrame(void);
@@ -2782,6 +2796,7 @@ void AddScore( gentity_t *ent, vec3_t origin, int score );
 void CalculateRanks( void );
 int G_FollowOrder( gentity_t *viewer, int *out );
 qboolean SpotWouldTelefrag( gentity_t *spot );
+qboolean SpotWouldTelefragAt( const vec3_t origin );
 void NormalizeName(const char *in, char *out, int outSize, int colorlessSize);
 #ifdef NEWMOD_SUPPORT
 void G_BroadcastServerFeatureList(int clientNum);

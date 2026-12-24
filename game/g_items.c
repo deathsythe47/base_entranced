@@ -398,9 +398,9 @@ void G_SpawnInShield(gentity_t *ent) {
 	}
 }
 
-// siege_toy: how many shields this player's class can have out at once ("maxshields"), 0 = no limit and one per life
+// how many shields this player's class can have out at once ("maxshields"), 0 = no limit and one per life
 static int MaxShields(gentity_t *ent) {
-	if (level.siegeMap != SIEGEMAP_TOY || g_gametype.integer != GT_SIEGE || !ent || !ent->client || ent - g_entities >= MAX_CLIENTS || ent->client->siegeClass == -1)
+	if (g_gametype.integer != GT_SIEGE || !ent || !ent->client || ent - g_entities >= MAX_CLIENTS || ent->client->siegeClass == -1)
 		return 0;
 	return bgSiegeClasses[ent->client->siegeClass].maxShields;
 }
@@ -790,23 +790,23 @@ void ItemUse_Shield(gentity_t *ent)
 		level.shieldsUsedThisLife[ent - g_entities]++;
 	}
 	if (G_HasMoreShields(ent))
-		G_ToyKeepItem(ent, HI_SHIELD);
+		G_KeepItem(ent, HI_SHIELD);
 }
 
 /*
-siege_toy: the use button took the item and selected the next one; with more of it left it stays selected. the client
+the use button took the item and selected the next one; with more of it left it stays selected. the client
 also cycles its own selection on when it sees the use, and if its item bar was up it sends that item in every usercmd
 (invensel) from then on, which would select it again here. so if the client's selection was this item, the one it
-would cycle to is remembered and G_ToyFilterInvensel ignores it until the client picks anything else
+would cycle to is remembered and G_FilterInvensel ignores it until the client picks anything else
 */
 extern void BG_CycleInven(playerState_t *ps, int direction);
-void G_ToyKeepItem(gentity_t *ent, int tag) {
+void G_KeepItem(gentity_t *ent, int tag) {
 	playerState_t *ps = &ent->client->ps;
 	int c = ent - g_entities;
 
 	ps->stats[STAT_HOLDABLE_ITEMS] |= (1 << tag);
 	ps->stats[STAT_HOLDABLE_ITEM] = BG_GetItemIndexByTag(tag, IT_HOLDABLE);
-	if (!level.toyV3 || c < 0 || c >= MAX_CLIENTS || (ent->r.svFlags & SVF_BOT) || ent->client->pers.cmd.invensel != tag)
+	if ((level.siegeMap == SIEGEMAP_TOY && !level.toyV3) || c < 0 || c >= MAX_CLIENTS || (ent->r.svFlags & SVF_BOT) || ent->client->pers.cmd.invensel != tag)
 		return;
 
 	playerState_t next = *ps;
@@ -818,13 +818,13 @@ void G_ToyKeepItem(gentity_t *ent, int tag) {
 }
 
 #define TOY_STALE_SEL_WAIT	1500	// ms for the client to see the use and latch its next item
-void G_ToyFilterInvensel(gentity_t *ent) {
+void G_FilterInvensel(gentity_t *ent) {
 	int c = ent - g_entities;
 	usercmd_t *cmd = &ent->client->pers.cmd;
 
 	if (!level.toyStaleSel[c])
 		return;
-	if (level.siegeMap != SIEGEMAP_TOY || !ent->client->ps.stats[STAT_HOLDABLE_ITEM]) {
+	if (!ent->client->ps.stats[STAT_HOLDABLE_ITEM]) {
 		level.toyStaleSel[c] = 0;
 		return;
 	}
@@ -1995,7 +1995,7 @@ void ItemUse_Sentry( gentity_t *ent )
 	if (ent - g_entities >= 0 && ent - g_entities < MAX_CLIENTS && g_gametype.integer == GT_SIEGE && ent->client->siegeClass != -1 && bgSiegeClasses[ent->client->siegeClass].maxSentries > 0 && level.sentriesUsedThisLife[ent - g_entities] < bgSiegeClasses[ent->client->siegeClass].maxSentries) {
 		ent->client->ps.stats[STAT_HOLDABLE_ITEMS] |= (1 << HI_SENTRY_GUN);
 		if (level.siegeMap == SIEGEMAP_TOY)
-			G_ToyKeepItem(ent, HI_SENTRY_GUN);
+			G_KeepItem(ent, HI_SENTRY_GUN);
 	}
 
 	trap_LinkEntity(sentry);
