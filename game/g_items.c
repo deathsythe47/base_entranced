@@ -373,12 +373,12 @@ void ShieldTouch(gentity_t *self, gentity_t *other, trace_t *trace)
 }
 
 
-// siege_toy: a player who spawns inside a standing shield turns it off, as a teammate of its owner does; ShieldGoSolid
+// a player who spawns inside a standing shield turns it off, as a teammate of its owner does; ShieldGoSolid
 // keeps it off until nobody is in it
-void G_ToySpawnInShield(gentity_t *ent) {
+void G_SpawnInShield(gentity_t *ent) {
 	int list[MAX_GENTITIES];
 
-	if (!level.toyV3 || !ent->client)
+	if (!ent->client)
 		return;
 	int n = trap_EntitiesInBox(ent->r.absmin, ent->r.absmax, list, MAX_GENTITIES);
 	for (int i = 0; i < n; i++) {
@@ -393,7 +393,7 @@ void G_ToySpawnInShield(gentity_t *ent) {
 		if (k < 3)
 			continue;
 		if (debug_shieldLog.integer)
-			G_LogPrintf("G_ToySpawnInShield() Disabling shield %i for client %i spawning in it\n", shield - g_entities, ent - g_entities);
+			G_LogPrintf("G_SpawnInShield() Disabling shield %i for client %i spawning in it\n", shield - g_entities, ent - g_entities);
 		ShieldGoNotSolid(shield);
 	}
 }

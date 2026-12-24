@@ -5120,7 +5120,7 @@ void ClientSpawn(gentity_t *ent, qboolean forceUpdateInfo) {
 	} else {
 		G_KillBox( ent );
 		trap_LinkEntity (ent);
-		G_ToySpawnInShield( ent );
+		G_SpawnInShield( ent );
 		G_ToyBurnClear( ent - g_entities );
 		G_ToyAimClear( ent - g_entities );
 

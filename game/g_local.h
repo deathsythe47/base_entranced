@@ -2204,7 +2204,7 @@ typedef struct {
 qboolean G_HasMoreShields(gentity_t *ent);
 void G_ToyKeepItem(gentity_t *ent, int tag);
 void G_ToyFilterInvensel(gentity_t *ent);
-void G_ToySpawnInShield(gentity_t *ent);
+void G_SpawnInShield(gentity_t *ent);
 void G_ToyBurnFrame(void);
 void G_ToyFlameFrame(void);
 void G_ToyFlamePrecache(void);
