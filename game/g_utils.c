@@ -2486,21 +2486,6 @@ qboolean G_UseRuns(qboolean generic)
 	return generic || TICKFIX(Stations) ? qtrue : qfalse;
 }
 
-// things with "healrange" can be healed from farther away than the use key reaches
-qboolean TryHealFromAfar(gentity_t *ent, vec3_t src, vec3_t fwd)
-{
-	trace_t trace;
-	vec3_t dest;
-	gentity_t *target;
-
-	VectorMA(src, 512, fwd, dest);
-	trap_Trace(&trace, src, vec3_origin, vec3_origin, dest, ent->s.number, MASK_OPAQUE | CONTENTS_SOLID | CONTENTS_BODY | CONTENTS_ITEM | CONTENTS_CORPSE);
-	if (trace.fraction == 1.0f || trace.entityNum >= ENTITYNUM_WORLD)
-		return qfalse;
-	target = &g_entities[trace.entityNum];
-	return target->healrange && trace.fraction * 512 <= target->healrange && TryHeal(ent, target) ? qtrue : qfalse;
-}
-
 /*
 generic is set on a use key tick (one-shot uses fire); without it only the continuous uses run
 (dispensers, passive heal, repair, converters), which carry their own gates
@@ -2594,8 +2579,6 @@ void TryUse( gentity_t *ent, qboolean generic )
 	//fixed bug when using client with slot 0, it skips needed part
 	if ( trace.fraction == 1.0f || trace.entityNum == ENTITYNUM_NONE)
 	{
-		if (TryHealFromAfar(ent, src, vf))
-			return;
 		goto tryJetPack;
 	}
 

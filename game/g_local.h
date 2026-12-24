@@ -247,7 +247,6 @@ struct gentity_s {
 	int			healingrate; //set in quakeed
 	int			healingDebounce; //debounce for generic object healing shiz
 	int			healingteam;
-	int			healrange; // can be healed from this far away, for things out of arm's reach
 	int			healsteps; // can be healed only up to the next 1/healsteps of its health above the lowest it has had
 	int			returnHack; // toy map siege item: ms of offense hack at its spot that sends it back there while it lies dropped
 	int			returnRange; // toy map siege item: how far from its spot that hack reaches

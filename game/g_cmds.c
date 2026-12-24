@@ -9023,7 +9023,6 @@ void Cmd_UseDispenser_f(gentity_t *ent) {
 
 #if 1
 extern qboolean TryHeal(gentity_t *ent, gentity_t *target);
-extern qboolean TryHealFromAfar(gentity_t *ent, vec3_t src, vec3_t fwd);
 void Cmd_UseHealing_f(gentity_t *ent) {
 	if (g_gametype.integer != GT_SIEGE || !ent || !ent->client || !ent->inuse || ent->client->sess.sessionTeam == TEAM_SPECTATOR || ent->health <= 0 || ent->client->tempSpectate > level.time)
 		return;
@@ -9050,7 +9049,6 @@ void Cmd_UseHealing_f(gentity_t *ent) {
 	//fixed bug when using client with slot 0, it skips needed part
 	if (trace.fraction == 1.0f || trace.entityNum == ENTITYNUM_NONE)
 	{
-		TryHealFromAfar(ent, src, vf);
 		return;
 	}
 
