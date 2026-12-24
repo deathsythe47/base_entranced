@@ -3937,7 +3937,7 @@ void GetIdealDestination(bot_state_t *bs)
 					bs->wpDestination = gWPArray[idleWP];
 				}
 			}
-			else if (gWPArray[cWPIndex-1] && gWPArray[cWPIndex-1]->inuse &&
+			else if (cWPIndex > 0 && cWPIndex < gWPNum-1 && gWPArray[cWPIndex-1] && gWPArray[cWPIndex-1]->inuse &&
 				gWPArray[cWPIndex+1] && gWPArray[cWPIndex+1]->inuse)
 			{
 				VectorSubtract(gWPArray[cWPIndex+1]->origin, usethisvec, a);
@@ -6739,7 +6739,7 @@ void StandardBotAI(bot_state_t *bs, float thinktime)
 				}
 			}
 		}
-		else if (gWPArray[goalWPIndex] && gWPArray[goalWPIndex]->inuse &&
+		else if (goalWPIndex >= 0 && goalWPIndex < gWPNum && gWPArray[goalWPIndex] && gWPArray[goalWPIndex]->inuse &&
 			!(gLevelFlags & LEVELFLAG_NOPOINTPREDICTION))
 		{
 			VectorSubtract(gWPArray[goalWPIndex]->origin, bs->origin, a);
@@ -6791,10 +6791,10 @@ void StandardBotAI(bot_state_t *bs, float thinktime)
 				desiredIndex = bs->wpCurrent->index-1;
 			}
 
-			if (gWPArray[desiredIndex] &&
-				gWPArray[desiredIndex]->inuse &&
+			if (desiredIndex >= 0 &&
 				desiredIndex < gWPNum &&
-				desiredIndex >= 0 &&
+				gWPArray[desiredIndex] &&
+				gWPArray[desiredIndex]->inuse &&
 				PassWayCheck(bs, desiredIndex))
 			{
 				bs->wpCurrent = gWPArray[desiredIndex];
