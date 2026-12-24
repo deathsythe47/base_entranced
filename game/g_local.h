@@ -961,6 +961,11 @@ typedef struct {
 	int			lastPacketLevelTime;
 	float		packetIntervalAvg;
 	float		packetJitterAvg;
+	int			lagMaxGapMs;	// longest packet gap since the last lag sample
+	float		lagJitterSum;	// packet jitter summed per packet since the last lag sample
+	int			lagJitterCount;
+	int			lagLastPacketMs;	// arrival of the latest packet, engine think path only
+	float		lagIntervalAvg, lagJitterAvg;
 	// g_smoothClientsAnchor 2: arrival minus command time of his latest packet, tracked low
 	int			cmdLatencyPacketTime;
 	float		cmdLatencyLow;
@@ -2510,6 +2515,17 @@ gentity_t *GetVehicleFromPilot(gentity_t *pilotEnt);
 qboolean PlayerIsHiddenPilot(gentity_t *pilotEnt);
 void Q_strstrip(char *string, const char *strip, const char *repl);
 void PrintIngame(int clientNum, const char *s, ...);
+
+// g_lag.c
+void G_LagInit( void );
+void G_LagShutdown( void );
+void G_LagFrame( void );
+void G_LagClientConnect( int clientNum );
+void G_LagPacket( int clientNum );
+void G_LagClientBegin( int clientNum );
+void G_LagClientDisconnect( int clientNum );
+int G_LagScoreSeverity( int clientNum );
+void Cmd_Lag_f( gentity_t *ent );
 void PrintIngameToPlayerAndFollowersIncludingGhosts(int clientNum, const char *msg, ...);
 char *vtos2(const vec3_t v);
 void SV_Tell(int clientNum, const char *text);
@@ -4464,6 +4480,7 @@ qboolean trap_SendGETRequest( trsfHandle_t* handle, const char* url, const char*
 qboolean trap_SendPOSTRequest( trsfHandle_t* handle, const char* url, const char* data, const char* headerAccept, const char* headerContentType, qboolean receiveResult );
 qboolean trap_SendMultipartPOSTRequest(trsfHandle_t* handle, const char* url, trsfFormPart_t* multiPart, size_t numParts, const char* headerAccept, const char* headerContentType, qboolean receiveResult);
 void trap_GetCountry(const char *ipStr, char *outBuf, int outBufSize);
+void trap_GetLagStats( lagStats_t *out, int size );
 int trap_sqlite3_prepare_v2(void *unused, const char *zSql, int nBytes, void **ppStmt, const char **pzTail);
 int trap_sqlite3_step(void *stmt);
 int trap_sqlite3_finalize(void *stmt);

@@ -51,6 +51,7 @@
     <ClInclude Include="g_team.h" />
     <ClInclude Include="g_forcedebug.h" />
     <ClInclude Include="g_tick.h" />
+    <ClInclude Include="g_lag.h" />
     <ClInclude Include="holocronicons.h" />
     <ClInclude Include="interpreter.h" />
     <ClInclude Include="inv.h" />
@@ -134,6 +135,8 @@
     <ClCompile Include="g_forcedebug.c" />
     <ClCompile Include="g_tick.c" />
     <ClCompile Include="g_ticktest.c" />
+    <ClCompile Include="g_lag.c" />
+    <ClCompile Include="g_lag_assess.c" />
     <ClCompile Include="g_toyend.c" />
     <ClCompile Include="g_timer.c" />
     <ClCompile Include="g_transfers.c" />

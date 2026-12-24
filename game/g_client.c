@@ -2960,6 +2960,7 @@ char *ClientConnect(int clientNum, qboolean firstTime, qboolean isBot) {
 
 	trap_Cvar_VariableStringBuffer("g_cleverFakeDetection", cleverFakeDetection, 24);
 	ent = &g_entities[clientNum];
+	G_LagClientConnect( clientNum );
 	if (firstTime && clientNum < MAX_CLIENTS) {
 		level.clients[clientNum].sess.siegeFollowing.wasFollowing = qfalse;
 	}
@@ -3426,6 +3427,8 @@ void G_BroadcastServerFeatureList( int clientNum ) {
 	if (g_fixForceTimers.integer)
 		Q_strcat(featureListConfigString, sizeof(featureListConfigString), "fft ");
 
+	Q_strcat(featureListConfigString, sizeof(featureListConfigString), "lag ");
+
 	trap_SetConfigstring(CS_SERVERFEATURELIST, featureListConfigString);
 
 	static char locationsListConfigString[MAX_TOKEN_CHARS] = { 0 };
@@ -3581,6 +3584,7 @@ void ClientBegin( int clientNum, qboolean allowTeamReset ) {
 	}
 
 	client = level.clients + clientNum;
+	G_LagClientBegin( clientNum );
 
 	if ( ent->r.linked ) {
 		trap_UnlinkEntity( ent );
@@ -5486,6 +5490,7 @@ void ClientDisconnect( int clientNum ) {
 	G_RemoveQueuedBotBegin( clientNum );
 	G_MultiSpec_ClientGone( clientNum );
 	G_ObitResendClientReset( clientNum );
+	G_LagClientDisconnect( clientNum );
 
 	ent = g_entities + clientNum;
 	if ( !ent->client ) {

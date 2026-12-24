@@ -106,6 +106,7 @@ void DeathmatchScoreboardMessage( gentity_t *ent ) {
 		else
 			realPing = Com_Clampi(-1, 999, cl->realPing);
 		specMix |= ((realPing & 0b1111111111) << 6);
+		specMix |= (G_LagScoreSeverity(cl - level.clients) & 3) << 27; // lag severity
 
 		Com_sprintf (entry, sizeof(entry),
 			" %i %i %i %i %i %i %i %i %i %i %i %i %i %i", level.sortedClients[i],
@@ -11483,6 +11484,8 @@ void ClientCommand( int clientNum ) {
 			Cmd_PugMaps_f(ent);
 		else if (Q_stricmp(cmd, "whois") == 0)
 			Cmd_WhoIs_f(ent);
+		else if (!Q_stricmp(cmd, "lag"))
+			Cmd_Lag_f(ent);
 		else if (Q_stricmp(cmd, "ignore") == 0)
 			Cmd_Ignore_f(ent);
 		else if (Q_stricmp(cmd, "serverstatus2") == 0)
@@ -11626,6 +11629,8 @@ void ClientCommand( int clientNum ) {
 		Cmd_Ready_f(ent);
     else if ( Q_stricmp( cmd, "whois" ) == 0 )
         Cmd_WhoIs_f( ent );
+	else if (!Q_stricmp(cmd, "lag"))
+		Cmd_Lag_f(ent);
 	else if (Q_stricmp(cmd, "ctfstats") == 0 || Q_stricmp(cmd, "stats") == 0 || Q_stricmp(cmd, "siegestats") == 0)
 		Cmd_PrintStats_f(ent);
 	else if (Q_stricmp( cmd, "help" ) == 0 || Q_stricmp( cmd, "rules" ) == 0)

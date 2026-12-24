@@ -10,6 +10,10 @@
 #define DB_VACUUM_INTERVAL		( 60*60*24*7 ) // every week
 
 void G_DBLoadDatabase( void *serverDbPtr );
+
+int G_DBLagGetUsual( const char *region, const char *key, float *mid, float *lo, float *hi, int *sessions );
+void G_DBLagBatch( qboolean begin );
+void G_DBLagPutUsual( const char *region, const char *key, float mid, float lo, float hi, int sessions );
 void G_DBUnloadDatabase( void );
 
 qboolean G_DBUpgradeDatabaseSchema( int versionFrom, void* db );

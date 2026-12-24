@@ -91,6 +91,11 @@ void G_DBLoadDatabase( void *serverDbPtr )
 	}
 #endif
 
+	trap_sqlite3_exec( dbPtr,
+		"CREATE TABLE IF NOT EXISTS lag_usual2 (region TEXT, key TEXT, mid REAL, lo REAL, hi REAL, sessions INTEGER, "
+		"updated INTEGER, PRIMARY KEY(region, key));",
+		NULL, NULL, NULL );
+
 	G_DBSetMetadata( "schema_version", DB_SCHEMA_VERSION_STR );
 
 	// optimize the db if needed
@@ -125,6 +130,55 @@ void G_DBLoadDatabase( void *serverDbPtr )
 	}
 
 	
+}
+
+// usual ping per player location (lag command): 1 found, 0 none, -1 db error
+int G_DBLagGetUsual( const char *region, const char *key, float *mid, float *lo, float *hi, int *sessions )
+{
+	sqlite3_stmt *statement;
+	int found, rc;
+
+	if ( trap_sqlite3_prepare_v2( dbPtr, "SELECT mid, lo, hi, sessions FROM lag_usual2 WHERE region = ? AND key = ?;",
+			-1, &statement, 0 ) != SQLITE_OK ) {
+		return -1;
+	}
+	sqlite3_bind_text( statement, 1, region, -1, SQLITE_STATIC );
+	sqlite3_bind_text( statement, 2, key, -1, SQLITE_STATIC );
+	rc = trap_sqlite3_step( statement );
+	found = rc == SQLITE_DONE ? 0 : -1;
+	if ( rc == SQLITE_ROW ) {
+		*mid = (float)sqlite3_column_double( statement, 0 );
+		*lo = (float)sqlite3_column_double( statement, 1 );
+		*hi = (float)sqlite3_column_double( statement, 2 );
+		*sessions = sqlite3_column_int( statement, 3 );
+		found = 1;
+	}
+	trap_sqlite3_finalize( statement );
+	return found;
+}
+
+void G_DBLagBatch( qboolean begin )
+{
+	trap_sqlite3_exec( dbPtr, begin ? "BEGIN;" : "COMMIT;", NULL, NULL, NULL );
+}
+
+void G_DBLagPutUsual( const char *region, const char *key, float mid, float lo, float hi, int sessions )
+{
+	sqlite3_stmt *statement;
+
+	if ( trap_sqlite3_prepare_v2( dbPtr, "INSERT OR REPLACE INTO lag_usual2 (region, key, mid, lo, hi, sessions, updated) "
+			"VALUES (?, ?, ?, ?, ?, ?, ?);", -1, &statement, 0 ) != SQLITE_OK ) {
+		return;
+	}
+	sqlite3_bind_text( statement, 1, region, -1, SQLITE_STATIC );
+	sqlite3_bind_text( statement, 2, key, -1, SQLITE_STATIC );
+	sqlite3_bind_double( statement, 3, mid );
+	sqlite3_bind_double( statement, 4, lo );
+	sqlite3_bind_double( statement, 5, hi );
+	sqlite3_bind_int( statement, 6, sessions );
+	sqlite3_bind_int64( statement, 7, (sqlite3_int64)time( NULL ) );
+	trap_sqlite3_step( statement );
+	trap_sqlite3_finalize( statement );
 }
 
 void G_DBUnloadDatabase( void )

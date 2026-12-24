@@ -1707,6 +1707,7 @@ int vmMain( int command, int arg0, int arg1, int arg2, int arg3, int arg4, int a
 	case GAME_CLIENT_CONNECT:
 		return (int)ClientConnect( arg0, arg1, arg2 );
 	case GAME_CLIENT_THINK:
+		G_LagPacket( arg0 );
 		ClientThink( arg0, NULL );
 		return 0;
 	case GAME_CLIENT_USERINFO_CHANGED:
@@ -2536,6 +2537,7 @@ void G_InitGame( int levelTime, int randomSeed, int restart, void *serverDbPtr )
 	srand(randomSeed);
 	G_RegisterCvars();
 	G_DBLoadDatabase(serverDbPtr);
+	G_LagInit();
 
 	InitializeMapName();
 
@@ -2886,6 +2888,7 @@ void G_ShutdownGame( int restart ) {
 	int i = 0;
 	gentity_t *ent;
 
+	G_LagShutdown();
 	G_MultiSpec_Shutdown( (qboolean)!!restart );
 
 	G_CleanAllFakeClients(); //get rid of dynamically allocated fake client structs.
@@ -8570,6 +8573,8 @@ void G_RunFrame( int levelTime ) {
 
 	// update to team status?
 	CheckTeamStatus();
+
+	G_LagFrame();
 
 	for (i = 0; i < MAX_CLIENTS; i++)
 		G_CheckForceTimersWatched(&g_entities[i]);

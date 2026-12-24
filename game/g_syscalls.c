@@ -1584,6 +1584,10 @@ void trap_GetCountry(const char *ipStr, char *outBuf, int outBufSize) {
 	syscall(G_GETCOUNTRY, ipStr, outBuf, outBufSize);
 }
 
+void trap_GetLagStats( lagStats_t *out, int size ) {
+	syscall( G_GETLAGSTATS, out, size );
+}
+
 int trap_sqlite3_prepare_v2(void *unused, const char *zSql, int nBytes, void **ppStmt, const char **pzTail) {
 	return syscall(G_SQLITE3_PREPARE_V2, zSql, nBytes, ppStmt, pzTail);
 }

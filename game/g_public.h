@@ -605,10 +605,30 @@ Ghoul2 Insert End
 	G_KD_FREE,
 	G_KD_INSERTF,
 	G_KD_NEARESTF,
-	G_KD_RESFREE
+	G_KD_RESFREE,
+	G_GETLAGSTATS
 #endif
 
 } gameImport_t;
+
+#define LAGSTATS_VERSION 1
+typedef struct {
+	int		valid;           // 1 if this slot is an active client
+	int		upPackets;       // cumulative packets accepted from the client
+	int		upDropped;       // cumulative sum of netchan.dropped
+	int		webTransport;    // NET_IsWebTransportAdr(remoteAddress)
+	int		resetCount;      // bumped when the counters were zeroed (connect, migration import)
+} lagClientStats_t;
+typedef struct {
+	int		version;         // LAGSTATS_VERSION
+	int		idealFrameMsec;  // 1000 / sv_fps
+	int		totalFrames;     // svs.totalTicks
+	int		framesAboveIdeal;// svs.numTicksAboveIdealFrameTime
+	int		framesLate;      // frames that took at least 1.5x the ideal frame time
+	int		worstFrameMsecSinceRead; // reset by each trap call
+	lagClientStats_t clients[MAX_CLIENTS];
+} lagStats_t;
+// G_GETLAGSTATS: void trap_GetLagStats( lagStats_t *out, int size )  (size = sizeof, engine refuses mismatch by zeroing out->version)
 
 //bstate.h
 typedef enum //# bState_e
