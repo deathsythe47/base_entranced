@@ -7538,6 +7538,10 @@ void DownedSaberThink(gentity_t *saberent)
 		}
 	}
 
+	// no calling it back during an intermission: a click there played the recall sounds for everyone
+	if (level.intermissiontime)
+		pullBack = qfalse;
+
 	if (pullBack)
 	{ //Get going back to the owner.
 		saberOwn->client->ps.saberEntityNum = saberOwn->client->saberStoredIndex;
