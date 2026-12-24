@@ -427,7 +427,7 @@ static void ToyStation2Shield(const gentity_t *ent, qboolean xaxis, int *posWidt
 	if (*negWidth < 0) *negWidth = 0;
 }
 
-// After a short delay, create the shield by expanding in all directions.
+// After a short delay (g_shieldPlaceDelay), create the shield by expanding in all directions.
 void CreateShield(gentity_t *ent)
 {
 	// siege stats: shields placed
@@ -667,7 +667,7 @@ qboolean PlaceShield(gentity_t *playerent) {
 				shield->s.angles[YAW] = 90;
 			}
 			shield->think = CreateShield;
-			shield->nextthink = level.time + 500;	// power up after .5 seconds
+			shield->nextthink = level.time + (g_shieldPlaceDelay.integer ? 500 : 0); // 0: powers up on the next frame
 			shield->parent = playerent;
 			shield->genericValue8 = level.time; // when it was placed
 			if (shield->parent && shield->parent->client && shield->parent->client->siegeClass != -1 && bgSiegeClasses[shield->parent->client->siegeClass].classflags & (1 << CFL_SMALLSHIELD))
@@ -712,7 +712,10 @@ qboolean PlaceShield(gentity_t *playerent) {
 			}
 
 			// Play placing sound...
-			G_AddEvent(shield, EV_GENERAL_SOUND, shieldAttachSound);
+			if (g_shieldPlaceDelay.integer)
+				G_AddEvent(shield, EV_GENERAL_SOUND, shieldAttachSound);
+			else // on its own entity: the activate sound is the shield's event this frame
+				G_SoundAtLoc(shield->r.currentOrigin, CHAN_AUTO, shieldAttachSound);
 
 			return qtrue;
 		}

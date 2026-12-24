@@ -3563,6 +3563,7 @@ extern vmCvar_t		g_tickFix;
 extern vmCvar_t		g_tickFixInput;
 extern vmCvar_t		g_tickFixForce;
 extern vmCvar_t		g_fixForceTimers;
+extern vmCvar_t		g_shieldPlaceDelay;
 extern vmCvar_t		g_sendForceTimers;
 extern vmCvar_t		g_tickFixSabers;
 extern vmCvar_t		g_tickFixSaberDamage;

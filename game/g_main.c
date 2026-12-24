@@ -665,6 +665,7 @@ vmCvar_t	g_tickFix;
 vmCvar_t	g_tickFixInput;
 vmCvar_t	g_tickFixForce;
 vmCvar_t	g_fixForceTimers;
+vmCvar_t	g_shieldPlaceDelay;
 vmCvar_t	g_sendForceTimers;
 vmCvar_t	g_tickFixSabers;
 vmCvar_t	g_tickFixSaberDamage;
@@ -1101,6 +1102,7 @@ static cvarTable_t		gameCvarTable[] = {
 	{ &g_tickFixInput, "g_tickFixInput", "0", CVAR_ARCHIVE, 0, qtrue },
 	{ &g_tickFixForce, "g_tickFixForce", "0", CVAR_ARCHIVE, 0, qtrue },
 	{ &g_fixForceTimers, "g_fixForceTimers", "1", CVAR_ARCHIVE, 0, qtrue },
+	{ &g_shieldPlaceDelay, "g_shieldPlaceDelay", "0", CVAR_ARCHIVE, 0, qtrue },
 	{ &g_sendForceTimers, "g_sendForceTimers", "1", CVAR_ARCHIVE, 0, qtrue },
 	{ &g_tickFixSabers, "g_tickFixSabers", "0", CVAR_ARCHIVE, 0, qtrue },
 	{ &g_tickFixSaberDamage, "g_tickFixSaberDamage", "0", CVAR_ARCHIVE, 0, qtrue }, // 1 per-window damage, 2 sweeps on the 50 ms grid
