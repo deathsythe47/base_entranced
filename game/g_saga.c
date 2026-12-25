@@ -71,6 +71,14 @@ int CurrentSiegeRound(void) {
 	return 1;
 }
 
+// writes a configstring that recordings carry: info plus the server's country, if known
+static void WriteMatchInfo(const char *info) {
+	char country[8] = { 0 };
+
+	trap_Cvar_VariableStringBuffer("sv_countryCode", country, sizeof(country)); // set by our OpenJK build
+	trap_SetConfigstring(CS_MATCHINFO, va("%s%s%s", info, country[0] ? "\\cc\\" : "", country));
+}
+
 // stamps the wall-clock start of the round into a configstring so that recordings carry it
 // round 2 also says how round 1 went: its time (r1t) and how many objectives were completed (r1o)
 void G_SetMatchInfo(void) {
@@ -79,11 +87,11 @@ void G_SetMatchInfo(void) {
 		char objs[16];
 		trap_Cvar_VariableStringBuffer("siege_r1_objscompleted", objs, sizeof(objs));
 		// an unset count is left out rather than sent as zero
-		trap_SetConfigstring(CS_MATCHINFO, va("\\rst\\%d\\rnd\\%d\\r1t\\%d%s%s", (int)time(NULL), round,
+		WriteMatchInfo(va("\\rst\\%d\\rnd\\%d\\r1t\\%d%s%s", (int)time(NULL), round,
 			trap_Cvar_VariableIntegerValue("siege_r1_total"), objs[0] ? "\\r1o\\" : "", objs));
 		return;
 	}
-	trap_SetConfigstring(CS_MATCHINFO, va("\\rst\\%d\\rnd\\%d", (int)time(NULL), round));
+	WriteMatchInfo(va("\\rst\\%d\\rnd\\%d", (int)time(NULL), round));
 }
 
 // returns the first incomplete objective for the specified round
@@ -1081,7 +1089,7 @@ qboolean G_SiegeConvertToRound1(void) {
 	trap_GetConfigstring(CS_MATCHINFO, matchInfo, sizeof(matchInfo));
 	start = atoi(Info_ValueForKey(matchInfo, "rst"));
 	if (start > 0)
-		trap_SetConfigstring(CS_MATCHINFO, va("\\rst\\%d\\rnd\\1", start));
+		WriteMatchInfo(va("\\rst\\%d\\rnd\\1", start));
 	else
 		G_SetMatchInfo();
 
