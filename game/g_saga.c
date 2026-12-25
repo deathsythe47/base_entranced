@@ -3121,16 +3121,9 @@ static void CheckForClassesExceedingLimits(team_t team) {
 	}
 }
 
-void SiegeRespawn(gentity_t *ent)
-{
-	gentity_t *tent;
-
-	if (g_classLimits.integer && level.isLivePug != ISLIVEPUG_NO)
-		CheckForClassesExceedingLimits(ent->client->sess.siegeDesiredTeam);
-
+// what enemies get to see of a class: the one he last spawned with
+static void NoteSpawnedClass(gentity_t *ent) {
 	level.lastLegitClass[ent - g_entities] = bgSiegeClasses[ent->client->siegeClass].playerClass;
-
-	qboolean needUpdateInfo = g_delayClassUpdate.integer && (Q_stricmp(ent->client->sess.spawnedSiegeClass, ent->client->sess.siegeClass) || (ent->client->siegeClass != -1 && Q_stricmp(ent->client->sess.spawnedSiegeModel, bgSiegeClasses[ent->client->siegeClass].forcedModel))) ? qtrue : qfalse;
 
 	if (ent->client->sess.siegeClass[0])
 		Q_strncpyz(ent->client->sess.spawnedSiegeClass, ent->client->sess.siegeClass, sizeof(ent->client->sess.spawnedSiegeClass));
@@ -3232,6 +3225,18 @@ void SiegeRespawn(gentity_t *ent)
 			}
 		}
 	}
+}
+
+void SiegeRespawn(gentity_t *ent)
+{
+	gentity_t *tent;
+
+	if (g_classLimits.integer && level.isLivePug != ISLIVEPUG_NO)
+		CheckForClassesExceedingLimits(ent->client->sess.siegeDesiredTeam);
+
+	qboolean needUpdateInfo = g_delayClassUpdate.integer && (Q_stricmp(ent->client->sess.spawnedSiegeClass, ent->client->sess.siegeClass) || (ent->client->siegeClass != -1 && Q_stricmp(ent->client->sess.spawnedSiegeModel, bgSiegeClasses[ent->client->siegeClass].forcedModel))) ? qtrue : qfalse;
+
+	NoteSpawnedClass(ent);
 
 	if (ent->client->sess.sessionTeam != ent->client->sess.siegeDesiredTeam)
 	{
@@ -3315,7 +3320,7 @@ void SiegeBeginRound(int entNum)
 				if (spawnEnt[i])
 					continue;
 				gclient_t *cl = &level.clients[i];
-				if (cl->pers.connected == CON_CONNECTED && cl->sess.siegeFollowing.wasFollowing &&
+				if (cl->pers.connected == CON_CONNECTED && cl->sess.siegeFollowing.wasFollowing && !G_MultiSpec_Active(&g_entities[i]) &&
 					cl->sess.siegeFollowing.followingClientNum >= 0 && cl->sess.siegeFollowing.followingClientNum < MAX_CLIENTS &&
 					spawnEnt[cl->sess.siegeFollowing.followingClientNum] && level.clients[cl->sess.siegeFollowing.followingClientNum].pers.connected == CON_CONNECTED) {
 					cl->sess.spectatorClient = cl->sess.siegeFollowing.followingClientNum;
@@ -3479,6 +3484,133 @@ void SiegeBeginRound(int entNum)
 	}
 }
 
+extern void G_VehicleSpawn(gentity_t *self);
+
+static void SiegeStartRound(void) {
+	level.siegeRoundStartTime = /*gSiegeBeginTime*/level.time;
+
+	// moved here
+	if (g_siegeTeamSwitch.integer && g_siegePersistant.beatingTime)
+	{
+		gImperialCountdown = level.siegeRoundStartTime + g_siegePersistant.lastTime;
+		gRebelCountdown = level.siegeRoundStartTime + g_siegePersistant.lastTime;
+	}
+	else
+	{
+		gImperialCountdown = level.siegeRoundStartTime + imperial_time_limit;
+		gRebelCountdown = level.siegeRoundStartTime + rebel_time_limit;
+	}
+//			G_Printf("[RNDDBG] Round start: CurrentSiegeRound()=%i beatingTime=%i lastTime=%i | gImperialCountdown-now=%i gRebelCountdown-now=%i | wasRestarted=%i\n",
+//				CurrentSiegeRound(), g_siegePersistant.beatingTime, g_siegePersistant.lastTime,
+//				gImperialCountdown - level.time, gRebelCountdown - level.time, level.wasRestarted);
+
+	if (level.wasRestarted) {
+		int numRed = 0, numBlue = 0;
+		GetPlayerCounts(qtrue, qtrue, &numRed, &numBlue, NULL, NULL);
+		if (numRed && numBlue) {
+			if (g_siegeRespawnAutoChange.integer)
+				trap_Cvar_Set("g_siegeRespawn", va("%d", level.worldspawnSiegeRespawnTime));
+			SpeedRunModeRuined("Round started with players on both teams");
+		}
+		else {
+			if (g_siegeRespawnAutoChange.integer)
+				trap_Cvar_Set("g_siegeRespawn", "1");
+			LivePugRuined("Round started without players on both teams", qfalse);
+		}
+	}
+	else {
+		if (g_siegeRespawnAutoChange.integer)
+			trap_Cvar_Set("g_siegeRespawn", "1");
+		LivePugRuined("Round started without having been restarted", qfalse);
+	}
+	gSiegeRoundBegun = qtrue;
+	level.inSiegeCountdown = qtrue;
+	level.siegeRoundComplete = qfalse;
+	SiegeBeginRound(MAX_CLIENTS); //perform any round start tasks
+	G_KorribanSilentCompleteInactiveCrystals();
+	for (int i = 0; i < MAX_CLIENTS; i++) {
+		if (g_entities[i].client && g_entities[i].client->pers.connected != CON_DISCONNECTED && g_entities[i].client->sess.skillBoost) {
+			trap_SendServerCommand(-1, va("print \"^7%s^7 has a level ^5%d^7 skillboost.\n\"",
+				g_entities[i].client->pers.netname, g_entities[i].client->sess.skillBoost));
+		}
+		if (g_entities[i].client && g_entities[i].client->pers.connected != CON_DISCONNECTED && g_entities[i].client->sess.senseBoost) {
+			trap_SendServerCommand(-1, va("print \"^7%s^7 has a level ^5%d^7 senseboost.\n\"",
+				g_entities[i].client->pers.netname, g_entities[i].client->sess.senseBoost));
+		}
+		if (g_entities[i].client && g_entities[i].client->pers.connected != CON_DISCONNECTED && g_entities[i].client->sess.aimBoost) {
+			trap_SendServerCommand(-1, va("print \"^7%s^7 has a level ^5%d^7 aimboost.\n\"",
+				g_entities[i].client->pers.netname, g_entities[i].client->sess.aimBoost));
+		}
+	}
+	level.canShield[TEAM_RED] = CANSHIELD_YES;
+	level.canShield[TEAM_BLUE] = CANSHIELD_YES;
+}
+
+#define SEAMLESS_BEGIN_TIME		500		// by then the map's own first spawns are done
+
+// vehicles that the map spawns some seconds after it loads, which is when the round would have begun
+static void SpawnPendingVehicles(void) {
+	for (int i = MAX_CLIENTS; i < level.num_entities; i++) {
+		gentity_t *ent = &g_entities[i];
+		if (ent->inuse && ent->think == G_VehicleSpawn && ent->nextthink > level.time)
+			ent->nextthink = level.time;
+	}
+}
+
+static void SeamlessStartRound(void) {
+	// the round reads it before the next frame would update it
+	if (g_siegeRespawnAutoChange.integer) {
+		trap_Cvar_Set("g_siegeRespawn", "1");
+		trap_Cvar_Update(&g_siegeRespawn);
+	}
+	G_Printf("Siege round begins without a countdown. Capture records won't be tracked until a restart.\n");
+	level.mapCaptureRecords.readonly = qtrue;
+	level.seamlessEarly = qfalse;
+	level.seamlessRound = qtrue;
+	SpawnPendingVehicles();		// not what the round start itself delays
+	SiegeStartRound();
+}
+
+// after a map change there is no countdown: the first player back in begins the round, and everybody else who
+// came along spawns into it. qtrue = this one does
+qboolean SiegeSeamlessBegin(gentity_t *ent) {
+	const int clientNum = ent - g_entities;
+	gclient_t *cl = &level.clients[clientNum];
+
+	if (g_gametype.integer != GT_SIEGE || !siege_valid || !level.mapChanged || g_preroundState || gSiegeRoundEnded || level.intermissiontime ||
+		cl->pers.connected == CON_CONNECTED || !G_Seamless_PlaysOn(clientNum) || (ent->r.svFlags & SVF_BOT) || cl->sess.siegeDesiredTeam != TEAM_RED && cl->sess.siegeDesiredTeam != TEAM_BLUE)
+		return qfalse;
+
+	if (cl->siegeClass == -1) {
+		// was waiting for a round, with a class that this map doesn't have
+		BG_SiegeCheckClassLegality(cl->sess.siegeDesiredTeam, cl->sess.siegeClass);
+		cl->siegeClass = BG_SiegeFindClassIndexByName(cl->sess.siegeClass);
+		if (cl->siegeClass == -1)
+			return qfalse;
+	}
+
+	if (!gSiegeRoundBegun) {
+		if (CurrentSiegeRound() != 1)
+			return qfalse;
+		if (level.time < SEAMLESS_BEGIN_TIME) {
+			level.seamlessEarly = qtrue;	// spawns with the others when it does
+			return qfalse;
+		}
+		SeamlessStartRound();
+	}
+	else if (!level.seamlessRound) {
+		return qfalse;
+	}
+
+	if (cl->sess.sessionTeam != cl->sess.siegeDesiredTeam)
+		SetTeamQuick(ent, cl->sess.siegeDesiredTeam, qfalse);	// was waiting for a round to begin
+	else
+		G_ValidateSiegeClassForTeam(ent, cl->sess.siegeDesiredTeam);
+	NoteSpawnedClass(ent);
+	ClientUserinfoChanged(clientNum, "28");		// enemies may see the class
+	return qtrue;
+}
+
 void SiegeCheckTimers(void)
 {
 	int i=0;
@@ -3499,6 +3631,18 @@ void SiegeCheckTimers(void)
 	if (gSiegeRoundEnded)
 	{
 		return;
+	}
+
+	if (level.seamlessEarly && !gSiegeRoundBegun && level.time >= SEAMLESS_BEGIN_TIME) {
+		level.seamlessEarly = qfalse;
+		for (i = 0; i < level.maxclients; i++) {
+			const gclient_t *cl = &level.clients[i];
+			if (cl->pers.connected == CON_CONNECTED && G_Seamless_PlaysOn(i) &&
+				(cl->sess.siegeDesiredTeam == TEAM_RED || cl->sess.siegeDesiredTeam == TEAM_BLUE)) {
+				SeamlessStartRound();
+				break;
+			}
+		}
 	}
 
 	if (!gSiegeRoundBegun)
@@ -3599,7 +3743,7 @@ void SiegeCheckTimers(void)
 		}
 	}
 
-	if (!gSiegeRoundBegun)
+	if (!gSiegeRoundBegun && !level.seamlessEarly)
 	{
 		static qboolean forcedInfoReload = qfalse;
 		if (!numTeam1 && !numTeam2)
@@ -3618,63 +3762,7 @@ void SiegeCheckTimers(void)
 		}
 		else if (TICKFIX(Siege) ? gSiegeBeginTime <= level.time : gSiegeBeginTime < level.time)
 		{ //mark the round as having begun
-			level.siegeRoundStartTime = /*gSiegeBeginTime*/level.time;
-
-			// moved here
-			if (g_siegeTeamSwitch.integer && g_siegePersistant.beatingTime)
-			{
-				gImperialCountdown = level.siegeRoundStartTime + g_siegePersistant.lastTime;
-				gRebelCountdown = level.siegeRoundStartTime + g_siegePersistant.lastTime;
-			}
-			else
-			{
-				gImperialCountdown = level.siegeRoundStartTime + imperial_time_limit;
-				gRebelCountdown = level.siegeRoundStartTime + rebel_time_limit;
-			}
-//			G_Printf("[RNDDBG] Round start: CurrentSiegeRound()=%i beatingTime=%i lastTime=%i | gImperialCountdown-now=%i gRebelCountdown-now=%i | wasRestarted=%i\n",
-//				CurrentSiegeRound(), g_siegePersistant.beatingTime, g_siegePersistant.lastTime,
-//				gImperialCountdown - level.time, gRebelCountdown - level.time, level.wasRestarted);
-
-			if (level.wasRestarted) {
-				int numRed = 0, numBlue = 0;
-				GetPlayerCounts(qtrue, qtrue, &numRed, &numBlue, NULL, NULL);
-				if (numRed && numBlue) {
-					if (g_siegeRespawnAutoChange.integer)
-						trap_Cvar_Set("g_siegeRespawn", va("%d", level.worldspawnSiegeRespawnTime));
-					SpeedRunModeRuined("Round started with players on both teams");
-				}
-				else {
-					if (g_siegeRespawnAutoChange.integer)
-						trap_Cvar_Set("g_siegeRespawn", "1");
-					LivePugRuined("Round started without players on both teams", qfalse);
-				}
-			}
-			else {
-				if (g_siegeRespawnAutoChange.integer)
-					trap_Cvar_Set("g_siegeRespawn", "1");
-				LivePugRuined("Round started without having been restarted", qfalse);
-			}
-			gSiegeRoundBegun = qtrue;
-			level.inSiegeCountdown = qtrue;
-			level.siegeRoundComplete = qfalse;
-			SiegeBeginRound(i); //perform any round start tasks
-			G_KorribanSilentCompleteInactiveCrystals();
-			for (i = 0; i < MAX_CLIENTS; i++) {
-				if (g_entities[i].client && g_entities[i].client->pers.connected != CON_DISCONNECTED && g_entities[i].client->sess.skillBoost) {
-					trap_SendServerCommand(-1, va("print \"^7%s^7 has a level ^5%d^7 skillboost.\n\"",
-						g_entities[i].client->pers.netname, g_entities[i].client->sess.skillBoost));
-				}
-				if (g_entities[i].client && g_entities[i].client->pers.connected != CON_DISCONNECTED && g_entities[i].client->sess.senseBoost) {
-					trap_SendServerCommand(-1, va("print \"^7%s^7 has a level ^5%d^7 senseboost.\n\"",
-						g_entities[i].client->pers.netname, g_entities[i].client->sess.senseBoost));
-				}
-				if (g_entities[i].client && g_entities[i].client->pers.connected != CON_DISCONNECTED && g_entities[i].client->sess.aimBoost) {
-					trap_SendServerCommand(-1, va("print \"^7%s^7 has a level ^5%d^7 aimboost.\n\"",
-						g_entities[i].client->pers.netname, g_entities[i].client->sess.aimBoost));
-				}
-			}
-			level.canShield[TEAM_RED] = CANSHIELD_YES;
-			level.canShield[TEAM_BLUE] = CANSHIELD_YES;
+			SiegeStartRound();
 			forcedInfoReload = qfalse;
 		}
 		else if (gSiegeBeginTime > (level.time + SIEGE_ROUND_BEGIN_TIME))

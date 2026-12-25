@@ -361,6 +361,49 @@ static void StartForceTimer(gentity_t *user, int forcePower, int duration) {
 	SendForceTimers(user, NULL);
 }
 
+// a power that was running before the map changed goes on for the time it had left
+void WP_ResumeForcePower( gentity_t *self, int forcePower, int timeLeft ) {
+	forcedata_t	*fd = &self->client->ps.fd;
+
+	if ( timeLeft <= 0 || !( fd->forcePowersKnown & ( 1 << forcePower ) ) || fd->forcePowerLevel[forcePower] <= 0 ) {
+		return;
+	}
+
+	switch ( forcePower ) {
+	case FP_SPEED:
+		G_Sound( self, TRACK_CHANNEL_2, speedLoopSound );
+		break;
+	case FP_SEE:
+		G_Sound( self, TRACK_CHANNEL_5, seeLoopSound );
+		break;
+	case FP_PROTECT:
+		G_Sound( self, TRACK_CHANNEL_3, protectLoopSound );
+		self->client->pers.protsince = level.time;
+		break;
+	case FP_ABSORB:
+		G_Sound( self, TRACK_CHANNEL_3, absorbLoopSound );
+		break;
+	case FP_RAGE:
+		G_Sound( self, TRACK_CHANNEL_3, rageLoopSound );
+		break;
+	case FP_TELEPATHY:
+		break;
+	default:
+		return;
+	}
+
+	fd->forcePowersActive |= ( 1 << forcePower );
+	fd->forcePowerDuration[forcePower] = level.time + timeLeft;
+	StartForceTimer( self, forcePower, timeLeft );
+}
+
+void WP_ResumeRageRecovery( gentity_t *self, int timeLeft ) {
+	if ( timeLeft > 0 ) {
+		self->client->ps.fd.forceRageRecoveryTime = level.time + timeLeft;
+		StartForceTimer( self, FP_SABER_OFFENSE, timeLeft );
+	}
+}
+
 /* *CHANGE 7a* anti force crash */
 // default force
 // by Gamall

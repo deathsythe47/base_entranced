@@ -1478,7 +1478,8 @@ SelectSiegeSpawnPoint
 gentity_t *SelectSiegeSpawnPoint ( int siegeClass, team_t team, int teamstate, vec3_t origin, vec3_t angles ) {
 	gentity_t	*spot;
 	
-	if (team == TEAM_RED && !level.mapCaptureRecords.speedRunModeRuined) {
+	if (team == TEAM_RED && !level.mapCaptureRecords.speedRunModeRuined && !level.seamlessSpawn &&
+		!(level.seamlessRound && level.time == level.siegeRoundStartTime)) {
 		spot = SelectSiegeSpeedrunSpawnPoint();
 	}
 	else if (team == TEAM_BLUE) {

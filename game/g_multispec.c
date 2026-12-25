@@ -327,13 +327,21 @@ void G_MultiSpec_Stop( gentity_t *ent, qboolean resumeFollow ) {
 static void MS_PlacePending( multiSpec_t *m ) {
 	int i;
 
+	if ( g_gametype.integer < GT_TEAM && m->pending[0] >= 0 && m->pending[1] >= 0
+		&& m->pending[0] == m->target[1] && m->pending[1] == m->target[0] ) {
+		// both are shown, in each other's half
+		m->target[0] = m->pending[0];
+		m->target[1] = m->pending[1];
+		m->pending[0] = m->pending[1] = -1;
+	}
 	for ( i = 0; i < MS_HALVES; i++ ) {
 		const int c = m->pending[i];
 
 		if ( c < 0 ) {
 			continue;
 		}
-		if ( level.time > m->pendingUntil || c >= level.maxclients || level.clients[c].pers.connected != CON_CONNECTED ) {
+		if ( level.time > m->pendingUntil || c >= level.maxclients || level.clients[c].pers.connected == CON_DISCONNECTED
+			|| ( MS_AutoAvailable() && level.clients[c].pers.connected != CON_CONNECTED ) ) {
 			m->pending[i] = -1;
 			continue;
 		}
@@ -346,7 +354,7 @@ static void MS_PlacePending( multiSpec_t *m ) {
 	}
 }
 
-static void MS_Start( gentity_t *ent, const int *resume ) {
+static void MS_Start( gentity_t *ent, const int *resume, qboolean quiet ) {
 	multiSpec_t	*m = &ms[ent - g_entities];
 	gclient_t	*cl = ent->client;
 	int			was = -1, i;
@@ -355,12 +363,16 @@ static void MS_Start( gentity_t *ent, const int *resume ) {
 		return;
 	}
 	if ( cl->sess.sessionTeam != TEAM_SPECTATOR || cl->tempSpectate >= level.time ) {
-		trap_SendServerCommand( ent - g_entities, "print \"Multi spec is for spectators.\n\"" );
+		if ( !quiet ) {
+			trap_SendServerCommand( ent - g_entities, "print \"Multi spec is for spectators.\n\"" );
+		}
 		return;
 	}
 	if ( g_gametype.integer == GT_SIEGE && !gSiegeRoundBegun && !gSiegeRoundEnded
 		&& !( msHad & ( 1u << ( ent - g_entities ) ) ) ) {
-		trap_SendServerCommand( ent - g_entities, "print \"Multi spec is not available until the round starts.\n\"" );
+		if ( !quiet ) {
+			trap_SendServerCommand( ent - g_entities, "print \"Multi spec is not available until the round starts.\n\"" );
+		}
 		return;
 	}
 	for ( i = 0; i < MS_HALVES * 2; i++ ) {
@@ -370,7 +382,9 @@ static void MS_Start( gentity_t *ent, const int *resume ) {
 			*e = NULL;
 			if ( level.num_entities > ENTITYNUM_MAX_NORMAL - 8 ) {
 				// an entity is needed and running out would end the server
-				trap_SendServerCommand( ent - g_entities, "print \"Multi spec is not available right now.\n\"" );
+				if ( !quiet ) {
+					trap_SendServerCommand( ent - g_entities, "print \"Multi spec is not available right now.\n\"" );
+				}
 				return;
 			}
 		}
@@ -456,6 +470,43 @@ static void MS_Start( gentity_t *ent, const int *resume ) {
 	m->on = qtrue;
 }
 
+// what a client watches, or watched until the intermission. qfalse = no multi spec
+qboolean G_MultiSpec_Save( int clientNum, int target[2], qboolean automatic[2] ) {
+	const multiSpec_t	*m = &ms[clientNum];
+	int					i;
+
+	if ( !m->on && !( msCutOff & ( 1u << clientNum ) ) ) {
+		return qfalse;
+	}
+	for ( i = 0; i < MS_HALVES; i++ ) {
+		target[i] = m->pending[i] >= 0 ? m->pending[i] : m->target[i];
+		automatic[i] = (qboolean)( m->autoFlag[i] && m->pending[i] < 0 );
+	}
+	return qtrue;
+}
+
+/*
+	in a new map: a half gets its player back if that one is already in. otherwise it stays on auto, or
+	without auto shows somebody else until he is in
+*/
+void G_MultiSpec_Resume( gentity_t *ent, const int target[2], const qboolean automatic[2] ) {
+	multiSpec_t	*m = &ms[ent - g_entities];
+	int			i;
+
+	if ( !g_multiSpec.integer || m->on ) {
+		return;
+	}
+	MS_Start( ent, MS_AutoAvailable() ? NULL : target, qtrue );
+	if ( m->on && MS_AutoAvailable() ) {
+		for ( i = 0; i < MS_HALVES; i++ ) {
+			if ( !automatic[i] && MS_OnTeam( target[i] ) ) {
+				m->target[i] = target[i];
+				m->autoFlag[i] = qfalse;
+			}
+		}
+	}
+}
+
 void G_MultiSpec_Cycle( gentity_t *ent, int half, int dir ) {
 	multiSpec_t	*m = &ms[ent - g_entities];
 	int			next;
@@ -464,6 +515,7 @@ void G_MultiSpec_Cycle( gentity_t *ent, int half, int dir ) {
 	if ( !m->on || half < 0 || half >= MS_HALVES ) {
 		return;
 	}
+	m->pending[half] = -1;		// his own choice counts
 	if ( !MS_AutoAvailable() ) {
 		next = MS_NextTarget( m, half, m->target[half], dir, qfalse, NULL );
 		if ( next >= 0 ) {
@@ -512,7 +564,7 @@ void G_MultiSpec_Cmd( gentity_t *ent ) {
 			resume[0] = atoi( arg2 );
 			resume[1] = atoi( arg3 );
 			if ( !m->on ) {
-				MS_Start( ent, resume );
+				MS_Start( ent, resume, qfalse );
 			} else {
 				// already on: the players asked for are still placed
 				m->pending[0] = resume[0];
@@ -520,9 +572,13 @@ void G_MultiSpec_Cmd( gentity_t *ent ) {
 				m->pendingUntil = level.time + MS_RESUME_MS;
 			}
 		} else if ( !m->on ) {
-			MS_Start( ent, NULL );
+			MS_Start( ent, NULL, qfalse );
 		}
 	} else if ( !Q_stricmp( arg, "off" ) ) {
+		// a client that was refused before the round gives up by itself: that isn't his choice
+		if ( g_gametype.integer != GT_SIEGE || gSiegeRoundBegun || ms[ent - g_entities].on ) {
+			G_Seamless_ForgetMultiSpec( ent - g_entities );
+		}
 		G_MultiSpec_Stop( ent, qtrue );
 	} else if ( !Q_stricmp( arg, "auto" ) ) {
 		multiSpec_t *m = &ms[ent - g_entities];
@@ -530,9 +586,11 @@ void G_MultiSpec_Cmd( gentity_t *ent ) {
 		if ( m->on && MS_AutoAvailable() ) {
 			if ( Q_stricmp( arg2, "right" ) ) {
 				m->autoFlag[0] = qtrue;
+				m->pending[0] = -1;
 			}
 			if ( Q_stricmp( arg2, "left" ) ) {
 				m->autoFlag[1] = qtrue;
+				m->pending[1] = -1;
 			}
 		}
 	} else if ( !Q_stricmp( arg, "left" ) ) {
@@ -917,7 +975,20 @@ void G_MultiSpec_EndFrame( gentity_t *ent ) {
 }
 
 void G_MultiSpec_ClientGone( int clientNum ) {
+	int i, half;
+
 	if ( clientNum >= 0 && clientNum < MAX_CLIENTS ) {
+		// whoever gets the slot next is somebody else
+		for ( i = 0; i < MAX_CLIENTS; i++ ) {
+			for ( half = 0; half < MS_HALVES; half++ ) {
+				if ( ms[i].pending[half] == clientNum ) {
+					ms[i].pending[half] = -1;
+				}
+				if ( !ms[i].on && ms[i].target[half] == clientNum ) {
+					ms[i].target[half] = -1;
+				}
+			}
+		}
 		MS_FreeViews( &ms[clientNum] );
 		memset( &ms[clientNum], 0, sizeof( ms[clientNum] ) );
 		msGave[clientNum][0] = msGave[clientNum][1] = 0;

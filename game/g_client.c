@@ -3235,6 +3235,10 @@ char *ClientConnect(int clientNum, qboolean firstTime, qboolean isBot) {
 	// passwordless clients
 	client->sess.canJoin = canJoinLater;
 
+	if ( firstTime ) {
+		G_Seamless_Forget( clientNum );
+	}
+
 	// read or initialize the session data
 	if ( firstTime || level.newSession ) 
     {
@@ -3590,6 +3594,13 @@ void ClientBegin( int clientNum, qboolean allowTeamReset ) {
 	client = level.clients + clientNum;
 	G_LagClientBegin( clientNum );
 
+	// may begin the round, which spawns everybody in use: not him yet
+	level.seamlessSpawn = SiegeSeamlessBegin(ent);
+	if (client->pers.connected == CON_DISCONNECTED) {
+		level.seamlessSpawn = qfalse;	// dropped: too many commands at once
+		return;
+	}
+
 	if ( ent->r.linked ) {
 		trap_UnlinkEntity( ent );
 	}
@@ -3653,6 +3664,7 @@ void ClientBegin( int clientNum, qboolean allowTeamReset ) {
 	//pending server commands overflow might cause that this
 	//client is no longer valid, lets check it for it here and few other places
 	if (!ent->inuse){
+		level.seamlessSpawn = qfalse;
 		return;
 	}
 
@@ -3676,6 +3688,8 @@ void ClientBegin( int clientNum, qboolean allowTeamReset ) {
 		if (g_gametype.integer == GT_SIEGE && (!gSiegeRoundBegun || gSiegeRoundEnded))
 		{
 			SetTeamQuick(ent, TEAM_SPECTATOR, qfalse);
+			if (!level.seamlessEarly)
+				G_Seamless_DropMove(clientNum);
 			if (client->siegeClass == -1)
 			{
 				//duo: bugfix for being in spec with siegeDesiredTeam defaulting to 0 (TEAM_RED)
@@ -3745,9 +3759,12 @@ void ClientBegin( int clientNum, qboolean allowTeamReset ) {
 		// locate ent at a spawn point
 		ClientSpawn( ent, qfalse );
 	}
+	level.seamlessSpawn = qfalse;
 
 	if ( client->sess.sessionTeam != TEAM_SPECTATOR ) {
-		if (level.pause.state == PAUSE_NONE) {
+		if (g_gametype.integer == GT_SIEGE && !level.seamlessRound)
+			G_Seamless_DropMove(clientNum);		// a round with a countdown keeps records
+		if (!G_Seamless_Restore(ent) && level.pause.state == PAUSE_NONE) {
 			// send event
 			tent = G_TempEntity(ent->client->ps.origin, EV_PLAYER_TELEPORT_IN);
 			tent->s.clientNum = ent->s.clientNum;
@@ -3757,6 +3774,10 @@ void ClientBegin( int clientNum, qboolean allowTeamReset ) {
 			trap_SendServerCommand( -1, va("print \"%s%s" S_COLOR_WHITE " %s\n\"", NM_SerializeUIntToColor(client - level.clients), client->pers.netname, G_GetStringEdString("MP_SVGAME", "PLENTER")) );
 		}
 	}
+
+	G_Seamless_Follow();
+	if (level.seamlessRound && G_Seamless_CameAlong(clientNum))
+		SendSiegeHelpForClient(clientNum, client->sess.sessionTeam == TEAM_SPECTATOR ? TEAM_SPECTATOR : client->sess.siegeDesiredTeam);
 
 	G_LogPrintf( "ClientBegin: %i (%s)\n", clientNum, ent->client->pers.netname );
 

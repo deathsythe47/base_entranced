@@ -1916,6 +1916,10 @@ typedef struct {
 	qboolean	restarted;				// waiting for a map_restart to fire
 
 	qboolean	inSiegeCountdown;
+	qboolean	mapChanged;				// not restarted, and not after an intermission
+	qboolean	seamlessEarly;			// siege: somebody who came along is in before the round can begin
+	qboolean	seamlessRound;			// it began without a countdown
+	qboolean	seamlessSpawn;			// ...and somebody who came along is spawning into it
 	enum {
 		SIEGESTAGE_NONE = 0,
 		SIEGESTAGE_PREROUND1,
@@ -3215,6 +3219,8 @@ void G_KorribanSetupCrystals(void);
 void G_SiegeClientExData(gentity_t *msgTarg);
 #ifdef NEWMOD_SUPPORT
 void UpdateNewmodSiegeTimers(void);
+qboolean SiegeSeamlessBegin(gentity_t *ent);
+void SendSiegeHelpForClient(int client, team_t teamOverride);
 #endif
 
 // g_timer
@@ -3570,12 +3576,25 @@ extern vmCvar_t		g_specInfo;
 extern vmCvar_t		g_specInfoEncrypted;
 extern vmCvar_t		g_multiSpec;
 
+// g_seamless.c
+void		G_Seamless_Save( void );
+void		G_Seamless_Load( void );
+void		G_Seamless_Forget( int clientNum );
+void		G_Seamless_Follow( void );
+qboolean	G_Seamless_Restore( gentity_t *ent );
+qboolean	G_Seamless_CameAlong( int clientNum );
+qboolean	G_Seamless_PlaysOn( int clientNum );
+void		G_Seamless_DropMove( int clientNum );
+void G_Seamless_ForgetMultiSpec( int clientNum );
+
 // g_multispec.c
 void		G_MultiSpec_Init( void );
 void		G_MultiSpec_Shutdown( qboolean restart );
 void		G_MultiSpec_Cmd( gentity_t *ent );
 qboolean	G_MultiSpec_Active( gentity_t *ent );
 void		G_MultiSpec_Stop( gentity_t *ent, qboolean resumeFollow );
+qboolean	G_MultiSpec_Save( int clientNum, int target[2], qboolean automatic[2] );
+void		G_MultiSpec_Resume( gentity_t *ent, const int target[2], const qboolean automatic[2] );
 void		G_MultiSpec_Buttons( gentity_t *ent, int buttons, int oldbuttons );
 void		G_MultiSpec_EndFrame( gentity_t *ent );
 void		G_MultiSpec_ClientGone( int clientNum );

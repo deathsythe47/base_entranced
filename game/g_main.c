@@ -748,6 +748,7 @@ vmCvar_t	g_enableNmAuth;
 vmCvar_t	g_specInfo;
 vmCvar_t	g_specInfoEncrypted;
 vmCvar_t	g_multiSpec;
+vmCvar_t	g_seamlessMapChange;
 #endif
 
 vmCvar_t     g_strafejump_mod;
@@ -1188,6 +1189,7 @@ static cvarTable_t		gameCvarTable[] = {
 	{ &g_specInfo, "g_specInfo", "1", CVAR_ARCHIVE, 0, qtrue },
 	{ &g_specInfoEncrypted, "g_specInfoEncrypted", "1", CVAR_ARCHIVE | CVAR_LATCH, 0, qtrue },
 	{ &g_multiSpec, "g_multiSpec", "1", CVAR_ARCHIVE, 0, qtrue },
+	{ &g_seamlessMapChange, "g_seamlessMapChange", "2", CVAR_ARCHIVE, 0, qtrue },
 #endif
 	{ &g_strafejump_mod,	"g_strafejump_mod"	, "0"	, CVAR_ARCHIVE, 0, qtrue },
 
@@ -2684,6 +2686,7 @@ void G_InitGame( int levelTime, int randomSeed, int restart, void *serverDbPtr )
 
 	if (restart && !g_wasIntermission.integer)
 		level.wasRestarted = qtrue;
+	level.mapChanged = (qboolean)(!restart && !g_wasIntermission.integer);
 	trap_Cvar_Set("g_wasIntermission", "0");
 
 #ifdef NEWMOD_SUPPORT
@@ -2752,6 +2755,7 @@ void G_InitGame( int levelTime, int randomSeed, int restart, void *serverDbPtr )
 	qboolean resetAccountsCache = !G_ReadAccountsCache();
 
 	G_ReadSessionData(restart ? qtrue : qfalse, resetAccountsCache);
+	G_Seamless_Load();
 
 	// always leave room for the max number of clients,
 	// even if they aren't all used, so numbers inside that
@@ -2905,6 +2909,10 @@ G_ShutdownGame
 =================
 */
 void G_ShutdownGame( int restart ) {
+	if ( !restart ) {
+		G_Seamless_Save();
+	}
+
 	int i = 0;
 	gentity_t *ent;
 

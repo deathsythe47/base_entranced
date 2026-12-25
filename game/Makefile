@@ -66,7 +66,8 @@ FILES =     ai_main.o               ai_util.o               ai_wpnav.o          
 			g_toyend.o \
 			g_ticktest.o \
 			g_lag.o \
-			g_lag_assess.o
+			g_lag_assess.o \
+			g_seamless.o
 			
 
 # "make"
