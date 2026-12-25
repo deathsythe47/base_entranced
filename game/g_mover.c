@@ -2891,6 +2891,19 @@ void G_Chunks(int owner, vec3_t origin, const vec3_t normal, const vec3_t mins, 
 	te->s.apos.trBase[0] = baseScale;
 }
 
+#define BREAKABLE_MAX_CHUNKS	64
+#define BREAKABLE_AVG_CHUNKS	21		// a break throws 18-23 chunks before "numchunks"
+#define BREAKABLE_MAX_CHIP_SIZE	4.0f
+
+// total chunk size of a breakable, to be divided by its number of chunks.
+// no logical basis other than that it seemed to be the closest to yielding the wanted results
+static float BBrushChunkScale(const gentity_t *self)
+{
+	vec3_t size;
+	VectorSubtract(self->r.absmax, self->r.absmin, size);
+	return sqrt(sqrt(size[0] * size[1] * size[2])) * 1.75f;
+}
+
 //--------------------------------------
 void funcBBrushDieGo(gentity_t *self)
 {
@@ -2923,13 +2936,9 @@ void funcBBrushDieGo(gentity_t *self)
 		G_UseTargets(self, attacker);
 	}
 
-	VectorSubtract(self->r.absmax, self->r.absmin, org);// size
-
 	numChunks = random() * 6 + 18;
 
-	// This formula really has no logical basis other than the fact that it seemed to be the closest to yielding the results that I wanted.
-	// Volume is length * width * height...then break that volume down based on how many chunks we have
-	scale = sqrt(sqrt(org[0] * org[1] * org[2])) * 1.75f;
+	scale = BBrushChunkScale(self);
 
 	if (scale > 48)
 	{
@@ -2946,10 +2955,10 @@ void funcBBrushDieGo(gentity_t *self)
 	{
 		// designer wants to scale number of chunks, helpful because the above scale code is far from perfect
 		//	I do this after the scale calculation because it seems that the chunk size generally seems to be very close, it's just the number of chunks is a bit weak
-		numChunks *= self->radius;
+		float scaled = numChunks * self->radius;
+		numChunks = scaled > BREAKABLE_MAX_CHUNKS ? BREAKABLE_MAX_CHUNKS : (int)scaled;
 	}
 
-	VectorMA(self->r.absmin, 0.5, org, org);
 	VectorAdd(self->r.absmin, self->r.absmax, org);
 	VectorScale(org, 0.5f, org);
 
@@ -3026,8 +3035,167 @@ void funcBBrushUse(gentity_t *self, gentity_t *other, gentity_t *activator)
 	}
 }
 
+// where a hit landed on a breakable (just off its surface) and which way is out from there
+static qboolean BBrushHitSpot(const gentity_t *self, const gentity_t *attacker, vec3_t spot, vec3_t out)
+{
+	vec3_t	src, center, end;
+	trace_t	tr;
+	int		i, pass = attacker ? attacker->s.number : ENTITYNUM_NONE;
+	float	best = 1.0f;
+	qboolean havePoint = !VectorCompare(gPainPoint, self->r.currentOrigin); // damage without a point gives the entity's origin
+	qboolean blast = qfalse;
+
+	if (!havePoint && (!attacker || attacker->s.number >= ENTITYNUM_WORLD || attacker == self))
+		return qfalse;
+
+	// an explosion's point is its center, so use the closest part of the breakable
+	VectorCopy(havePoint ? gPainPoint : attacker->r.currentOrigin, src);
+	for (i = 0; i < 3; i++)
+	{
+		spot[i] = Com_Clamp(self->r.absmin[i], self->r.absmax[i], src[i]);
+		if (fabs(spot[i] - src[i]) > 2.0f)
+			blast = qtrue;
+		center[i] = (self->r.absmin[i] + self->r.absmax[i]) * 0.5f;
+	}
+
+	if (!blast)
+	{
+		// the closest surface around the point; the attacker can be anywhere by now (detpacks, thrown sabers)
+		for (i = 0; havePoint && i < 6; i++)
+		{
+			VectorCopy(gPainPoint, end);
+			end[i >> 1] += (i & 1) ? 64.0f : -64.0f;
+			trap_Trace(&tr, gPainPoint, NULL, NULL, end, pass, CONTENTS_SOLID);
+			if (!tr.startsolid && tr.fraction < best && tr.entityNum == self->s.number)
+			{
+				best = tr.fraction;
+				VectorMA(tr.endpos, 2.0f, tr.plane.normal, spot);
+				VectorCopy(tr.plane.normal, out);
+			}
+		}
+		if (best < 1.0f)
+			return qtrue;
+
+		// the point is inside the breakable or there is none, so take the side facing the attacker
+		if (!attacker || attacker->s.number >= ENTITYNUM_WORLD || attacker == self)
+			return qfalse;
+		VectorCopy(attacker->r.currentOrigin, src);
+		if (attacker->client)
+			src[2] += attacker->client->ps.viewheight;
+	}
+
+	VectorSubtract(src, spot, out);
+	if (VectorNormalize(out) < 1.0f)
+		return qfalse;
+
+	// find the actual surface, the bounds can be much bigger than the breakable
+	VectorMA(spot, -16.0f, out, end);
+	for (i = 0; i < ((blast || !havePoint) ? 2 : 1); i++)
+	{
+		trap_Trace(&tr, src, NULL, NULL, i ? center : end, pass, CONTENTS_SOLID);
+		if (!tr.startsolid && tr.fraction < 1.0f && tr.entityNum == self->s.number)
+		{
+			VectorMA(tr.endpos, 2.0f, tr.plane.normal, spot);
+			VectorCopy(tr.plane.normal, out);
+			return qtrue;
+		}
+	}
+
+	if (!blast && havePoint)
+		return qfalse; // still inside the breakable
+
+	VectorMA(spot, 2.0f, out, spot);
+	return qtrue;
+}
+
+// small rocks fly off a stone breakable when it is hit
+static void BBrushHitChips(gentity_t *self, gentity_t *attacker)
+{
+	vec3_t	org, dir, mins, maxs;
+	int		i, numChips, slot = -1;
+	int		owner = (attacker && attacker->client) ? attacker->s.number : ENTITYNUM_NONE;
+	int		expire = level.time + BREAKABLE_CHIP_MSEC;
+	float	scale;
+
+	if (self->material != MAT_DRK_STONE
+		&& self->material != MAT_LT_STONE
+		&& self->material != MAT_GREY_STONE
+		&& self->material != MAT_SNOWY_ROCK)
+	{
+		return;
+	}
+
+	if (self->chunkDebounceTime > level.time)
+		return;
+
+	// an equal time means the same hit (e.g. an explosion) also reached another breakable, so let that one chip too
+	if (owner != ENTITYNUM_NONE && attacker->chunkDebounceTime > level.time && attacker->chunkDebounceTime != expire)
+		return;
+
+	for (i = 0; i < BREAKABLE_CHIP_BURSTS; i++)
+	{
+		if (self->chunkBurstExpire[i] <= level.time)
+			slot = i;
+		else if (self->chunkBurstOwner[i] == owner)
+			return;
+	}
+	if (slot == -1)
+		return;
+
+	self->chunkBurstExpire[slot] = expire;
+	self->chunkBurstOwner[slot] = owner;
+	if (owner != ENTITYNUM_NONE)
+		attacker->chunkDebounceTime = expire;
+
+	// "wait" belongs to the paintarget if there is one
+	if (!(self->paintarget && self->paintarget[0]))
+	{
+		if (self->wait == -1)
+			self->chunkDebounceTime = INT_MAX; // only once
+		else if (self->wait > BREAKABLE_CHIP_MSEC)
+			self->chunkDebounceTime = level.time + self->wait;
+	}
+
+	numChips = Q_irand(1, 3);
+	if (self->radius > 0.0f)
+	{ // numchunks multiplier
+		float scaled = ceil(numChips * self->radius);
+		numChips = scaled > BREAKABLE_MAX_CHUNKS ? BREAKABLE_MAX_CHUNKS : (int)scaled;
+	}
+
+	// half the size of the chunks it breaks into
+	scale = BBrushChunkScale(self) / BREAKABLE_AVG_CHUNKS * 0.5f * self->mass;
+	if (scale > BREAKABLE_MAX_CHIP_SIZE)
+		scale = BREAKABLE_MAX_CHIP_SIZE;
+
+	// clients spawn the chips inside these bounds and throw them away from org
+	if (BBrushHitSpot(self, attacker, org, dir))
+	{
+		VectorMA(org, 8.0f, dir, mins);
+		mins[2] += 2.0f;
+		VectorCopy(mins, maxs);
+		for (i = 0; i < 3; i++)
+		{
+			mins[i] -= 5.0f;
+			maxs[i] += 5.0f;
+		}
+	}
+	else
+	{
+		VectorCopy(self->r.absmin, mins);
+		VectorCopy(self->r.absmax, maxs);
+		VectorAdd(mins, maxs, org);
+		VectorScale(org, 0.5f, org);
+		VectorSet(dir, 0, 0, 1);
+	}
+
+	G_Chunks(self->s.number, org, dir, mins, maxs, 300, numChips, self->material, 0, scale);
+}
+
 void funcBBrushPain(gentity_t *self, gentity_t *attacker, int damage)
 {
+	BBrushHitChips(self, attacker);
+
 	if (self->painDebounceTime > level.time)
 	{
 		return;
@@ -3050,43 +3218,9 @@ void funcBBrushPain(gentity_t *self, gentity_t *attacker, int damage)
 
 	G_ActivateBehavior(self, BSET_PAIN);
 
-	if (self->material == MAT_DRK_STONE
-		|| self->material == MAT_LT_STONE
-		|| self->material == MAT_GREY_STONE
-		|| self->material == MAT_SNOWY_ROCK)
-	{
-		vec3_t	org, dir;
-		float	scale;
-		int		numChunks;
-		VectorSubtract(self->r.absmax, self->r.absmin, org);// size
-															// This formula really has no logical basis other than the fact that it seemed to be the closest to yielding the results that I wanted.
-															// Volume is length * width * height...then break that volume down based on how many chunks we have
-		scale = VectorLength(org) / 100.0f;
-		VectorMA(self->r.absmin, 0.5, org, org);
-		VectorAdd(self->r.absmin, self->r.absmax, org);
-		VectorScale(org, 0.5f, org);
-		if (attacker != NULL && attacker->client)
-		{
-			VectorSubtract(attacker->r.currentOrigin, org, dir);
-			VectorNormalize(dir);
-		}
-		else
-		{
-			VectorSet(dir, 0, 0, 1);
-		}
-		numChunks = Q_irand(1, 3);
-		if (self->radius > 0.0f)
-		{
-			// designer wants to scale number of chunks, helpful because the above scale code is far from perfect
-			//	I do this after the scale calculation because it seems that the chunk size generally seems to be very close, it's just the number of chunks is a bit weak
-			numChunks = ceil(numChunks*self->radius);
-		}
-		G_Chunks(self->s.number, org, dir, self->r.absmin, self->r.absmax, 300, numChunks, self->material, 0, (scale*self->mass));
-	}
-
 	if (self->wait == -1)
 	{
-		self->pain = 0;
+		self->painDebounceTime = INT_MAX; // only once; chips have their own limits
 		return;
 	}
 
@@ -3186,12 +3320,12 @@ When destroyed, fires it's trigger and chunks and plays sound "noise" or sound f
 
 "targetname" entities with matching target will fire it
 "paintarget" target to fire when hit (but not destroyed)
-"wait"		how long minimum to wait between firing paintarget each time hit
+"wait"		how long minimum to wait between firing paintarget each time hit, in milliseconds (-1 = fire only once). Without a paintarget, it limits how often stone chips fly off when hit instead (-1 = only once). Each player's hits throw chips at most every 250 ms, and an object throws at most 3 players' worth
 "delay"		When killed or used, how long (in seconds) to wait before blowing up (none by default)
 "model2"	.md3 model to also draw
 "target"	all entities with a matching targetname will be used when this is destoryed
 "health"	default is 10
-"numchunks" Multiplies the number of chunks spawned.  Chunk code tries to pick a good volume of chunks, but you can alter this to scale the number of spawned chunks. (default 1)  (.5) is half as many chunks, (2) is twice as many chunks
+"numchunks" Multiplies the number of chunks spawned.  Chunk code tries to pick a good volume of chunks, but you can alter this to scale the number of spawned chunks. (default 1)  (.5) is half as many chunks, (2) is twice as many chunks. Also applies to the chips that fly off stone when it is hit
 "chunksize"	scales up/down the chunk size by this number (default is 1)
 "playfx"	path of effect to play on death
 
@@ -3329,7 +3463,11 @@ void SP_func_breakable(gentity_t *self)
 	}
 
 	G_SoundIndex("sound/weapons/explosions/cargoexplode.wav");//precaching
-	G_SpawnFloat("radius", "1", &self->radius); // used to scale chunk code if desired by a designer
+
+	// "numchunks" is parsed into radius too; an explicit "radius" wins if a map sets both
+	float radius;
+	if (G_SpawnFloat("radius", "1", &radius))
+		self->radius = radius;
 
 	G_SpawnInt("splashDamage", "0", &self->splashDamage);
 	G_SpawnInt("splashRadius", "0", &self->splashRadius);

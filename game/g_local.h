@@ -184,6 +184,9 @@ extern void *g2SaberInstance;
 extern qboolean gEscaping;
 extern int gEscapeTime;
 
+#define BREAKABLE_CHIP_MSEC		250		// a player's hits throw chips off breakables at most this often
+#define BREAKABLE_CHIP_BURSTS	3		// bursts of chips a breakable can throw in that time, no matter how many players hit it
+
 struct gentity_s {
 	//rww - entstate must be first, to correspond with the bg shared entity structure
 	entityState_t	s;				// communicated by server to clients
@@ -266,6 +269,9 @@ struct gentity_s {
 
 	int			aimDebounceTime;
 	int			painDebounceTime;
+	int			chunkDebounceTime;	// func_breakable: no chips from hits before this. players: no chips from their hits before this
+	int			chunkBurstExpire[BREAKABLE_CHIP_BURSTS];	// func_breakable: the latest bursts of chips...
+	int			chunkBurstOwner[BREAKABLE_CHIP_BURSTS];		// ...and whose hits they came from
 	int			attackDebounceTime;
 	int			alliedTeam;			// only useable by this team, never target this team
 
