@@ -370,9 +370,6 @@ static void MS_Start( gentity_t *ent, const int *resume, qboolean quiet ) {
 	}
 	if ( g_gametype.integer == GT_SIEGE && !gSiegeRoundBegun && !gSiegeRoundEnded
 		&& !( msHad & ( 1u << ( ent - g_entities ) ) ) ) {
-		if ( !quiet ) {
-			trap_SendServerCommand( ent - g_entities, "print \"Multi spec is not available until the round starts.\n\"" );
-		}
 		return;
 	}
 	for ( i = 0; i < MS_HALVES * 2; i++ ) {
