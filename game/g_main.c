@@ -2534,12 +2534,28 @@ extern void G_LoadArenas( void );
 extern void G_LoadVoteMapsPools(void);
 extern void InitUnhandledExceptionFilter();
 
+// keeps serverinfo cvars that no client needs, or that the current gametype has no use for, out of the
+// serverinfo string, which is short on room. their flags stay; an engine without sv_serverinfoHide ignores this
+static void G_SetServerinfoHide( void ) {
+	char hide[MAX_STRING_CHARS] = { 0 };
+
+	// clients get by without these in every gametype
+	Q_strcat( hide, sizeof( hide ), "g_maxHolocronCarry g_privateDuel g_saberLocking g_forceRegenTime g_maxGameClients "
+		"sv_floodProtect sv_floodProtectSlow sv_minPing sv_maxPing sv_minRate sv_maxRate sv_autoDemo " );
+
+	if ( g_gametype.integer != GT_DUEL && g_gametype.integer != GT_POWERDUEL )
+		Q_strcat( hide, sizeof( hide ), "duel_fraglimit g_duelWeaponDisable g_showDuelHealths " );
+
+	trap_Cvar_Set( "sv_serverinfoHide", hide );
+}
+
 void G_InitGame( int levelTime, int randomSeed, int restart, void *serverDbPtr ) {
 	G_Printf("------- Game Initialization -------\n");
 	G_Printf("gamename: %s\n", GAMEVERSION);
 	G_Printf("gamedate: %s\n", __DATE__);
 	srand(randomSeed);
 	G_RegisterCvars();
+	G_SetServerinfoHide();
 	G_DBLoadDatabase(serverDbPtr);
 	G_LagInit();
 
