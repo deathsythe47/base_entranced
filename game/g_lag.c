@@ -738,7 +738,7 @@ void Cmd_Lag_f( gentity_t *ent )
 			rows[i].lossKnown = lossKnown[i];
 			Table_DefineRow( t, &rows[i] );
 		}
-		Table_DefineColumn( t, "Name", LagCol_Name, qtrue, 24 );
+		Table_DefineColumn( t, "^7Name", LagCol_Name, qtrue, 24 );
 		Table_DefineColumn( t, "Country", LagCol_Country, qtrue, 20 );
 		Table_DefineColumn( t, "Ping", LagCol_Ping, qfalse, 4 );
 		Table_DefineColumn( t, "Usual", LagCol_Usual, qfalse, 7 );
