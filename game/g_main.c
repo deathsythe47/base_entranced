@@ -7394,6 +7394,65 @@ static void G_ToyRancorRespawn(void) {
 	}
 }
 
+// restarted, not ruled out as a real match, and at least 2v2 (bots don't count)
+static qboolean G_MatchIsLive( void ) {
+	if ( !level.wasRestarted || level.isLivePug == ISLIVEPUG_NO )
+		return qfalse;
+
+	int numRed = 0, numBlue = 0;
+	CountPlayers( NULL, &numRed, &numBlue, NULL, NULL, NULL, NULL );
+	return numRed >= 2 && numBlue >= 2 ? qtrue : qfalse;
+}
+
+/*
+in live matches, hides the chat bubble of players who are typing a team message from the enemy team.
+EF_TALK itself stays set; the engine removes it from what those clients receive.
+EF_TALKHIDDEN tells everyone else that it's hidden, and is removed along with it.
+some other clients set both buttons when alt-tabbed, so only trust those with extendedTalk
+*/
+static void UpdateTalkHideMasks( void ) {
+	if ( trap_Cvar_VariableIntegerValue( "sv_talkHide" ) != 1 )
+		return;
+
+	const qboolean live = G_MatchIsLive();
+
+	for ( int i = 0; i < MAX_CLIENTS; i++ ) {
+		gclient_t *cl = &level.clients[i];
+		int mask = 0;
+
+		if ( live && i < level.maxclients && g_gametype.integer >= GT_TEAM && cl->pers.connected == CON_CONNECTED &&
+			( cl->sess.sessionTeam == TEAM_RED || cl->sess.sessionTeam == TEAM_BLUE ) &&
+			cl->pers.extendedTalk && cl->teamTalk ) {
+			const team_t enemyTeam = cl->sess.sessionTeam == TEAM_RED ? TEAM_BLUE : TEAM_RED;
+			for ( int j = 0; j < level.maxclients; j++ ) {
+				if ( level.clients[j].pers.connected != CON_DISCONNECTED && level.clients[j].sess.sessionTeam == enemyTeam )
+					mask |= ( 1 << j );
+			}
+		}
+
+		trap_SetTalkHideMask( i, mask );
+
+		if ( i >= level.maxclients )
+			continue;
+		if ( mask && cl->ps.eFlags & EF_TALK ) {
+			cl->ps.eFlags |= EF_TALKHIDDEN;
+			g_entities[i].s.eFlags |= EF_TALKHIDDEN;
+		}
+		else {
+			cl->ps.eFlags &= ~EF_TALKHIDDEN;
+			g_entities[i].s.eFlags &= ~EF_TALKHIDDEN;
+		}
+	}
+
+	// followers got their copy of the playerstate earlier in the frame
+	for ( int i = 0; i < level.maxclients; i++ ) {
+		gclient_t *cl = &level.clients[i];
+		const int followed = cl->ps.clientNum;
+		if ( cl->pers.connected == CON_CONNECTED && followed != i && followed >= 0 && followed < level.maxclients )
+			cl->ps.eFlags |= level.clients[followed].ps.eFlags & EF_TALKHIDDEN;
+	}
+}
+
 extern qboolean G_EndTakenItemHold( gentity_t *ent );
 void G_RunFrame( int levelTime ) {
 	int			i;
@@ -7556,9 +7615,7 @@ void G_RunFrame( int levelTime ) {
 #ifdef NEWMOD_SUPPORT
 	static qboolean flagsSet = qfalse; // make sure it gets set at least once
 	static int saberFlags, netUnlock, anchorFlag, followFlag;
-	int numRed = 0, numBlue = 0;
-	CountPlayers(NULL, &numRed, &numBlue, NULL, NULL, NULL, NULL);
-	const qboolean wasRestartedNow = (level.wasRestarted && level.isLivePug != ISLIVEPUG_NO && numRed >= 2 && numBlue >= 2);
+	const qboolean wasRestartedNow = G_MatchIsLive();
 	static qboolean lastWasRestartedNow = qfalse;
 	if (!flagsSet || saberFlags != g_balanceSaber.integer || netUnlock != g_netUnlock.integer || wasRestartedNow != lastWasRestartedNow ||
 		anchorFlag != (g_smoothClientsAnchor.integer >= 2) ||
@@ -8926,6 +8983,8 @@ void G_RunFrame( int levelTime ) {
 	}
 
 	level.frameStartTime = trap_Milliseconds(); // accurate timer
+
+	UpdateTalkHideMasks();
 
 	g_LastFrameTime = level.time;
 }

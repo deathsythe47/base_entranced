@@ -606,7 +606,8 @@ Ghoul2 Insert End
 	G_KD_INSERTF,
 	G_KD_NEARESTF,
 	G_KD_RESFREE,
-	G_GETLAGSTATS
+	G_GETLAGSTATS,
+	G_SET_TALK_HIDE_MASK
 #endif
 
 } gameImport_t;

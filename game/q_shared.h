@@ -2480,6 +2480,8 @@ typedef struct siegePers_s
 
 #define BUTTON_FORCE_DRAIN		2048
 
+#define BUTTONS_TEAMTALK		( BUTTON_TALK | BUTTON_ANY )	// both set: typing a team message, if the client has pers.extendedTalk
+
 // Here's an interesting bit.  The bots in TA used buttons to do additional gestures.
 // I ripped them out because I didn't want too many buttons given the fact that I was already adding some for JK2.
 // We can always add some back in if we want though.

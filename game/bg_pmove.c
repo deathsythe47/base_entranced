@@ -10269,7 +10269,11 @@ void PmoveSingle (pmove_t *pmove) {
 		pmove->cmd.buttons = BUTTON_TALK;
 		pmove->cmd.forwardmove = 0;
 		pmove->cmd.rightmove = 0;
-		pmove->cmd.upmove = 0;
+		// crouching is allowed for clients that predict it
+		if ( pmove->cmd.upmove > 0 || pm->ps->clientNum >= MAX_CLIENTS || !g_entities[pm->ps->clientNum].client ||
+			!g_entities[pm->ps->clientNum].client->pers.extendedTalk ) {
+			pmove->cmd.upmove = 0;
+		}
 	}
 
 	// clear all pmove local vars

@@ -611,7 +611,7 @@ typedef enum {
 
 #define	EF_NOT_USED_2			(1<<16)		// not used
 #define	EF_NOT_USED_3			(1<<17)		// not used
-#define	EF_NOT_USED_4			(1<<18)		// not used
+#define	EF_TALKHIDDEN			(1<<18)		// EF_TALK is being hidden from the enemy team
 
 #define	EF_BODYPUSH				(1<<19)		//rww - claiming this for fullbody push effect
 

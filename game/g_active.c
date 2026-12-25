@@ -1487,6 +1487,11 @@ int getGlobalTime()
     return (int)time(0);
 }
 
+// crouching is kept while the chat bubble is up, so it isn't a sign of activity then
+static qboolean PressedUpOrDown(const gclient_t *client) {
+	return client->pers.cmd.upmove > 0 || (client->pers.cmd.upmove < 0 && !(client->pers.cmd.buttons & BUTTON_TALK)) ? qtrue : qfalse;
+}
+
 static qboolean IsInputting(const gclient_t *client, qboolean checkPressingButtons, qboolean checkMovingMouse, qboolean checkPressingChatButton) {
 	if (!client) {
 		assert(qfalse);
@@ -1494,7 +1499,7 @@ static qboolean IsInputting(const gclient_t *client, qboolean checkPressingButto
 	}
 
 	if (checkPressingButtons) {
-		if (client->pers.cmd.forwardmove || client->pers.cmd.rightmove || client->pers.cmd.upmove ||
+		if (client->pers.cmd.forwardmove || client->pers.cmd.rightmove || PressedUpOrDown(client) ||
 			client->pers.cmd.buttons & BUTTON_ATTACK || client->pers.cmd.buttons & BUTTON_ALT_ATTACK || client->pers.cmd.generic_cmd) {
 			return qtrue;
 		}
@@ -1582,7 +1587,7 @@ qboolean CheckPlayerInactivityTimer(gclient_t *client)
 	qboolean didSomething;
 	if (client->pers.cmd.forwardmove ||
 		client->pers.cmd.rightmove ||
-		client->pers.cmd.upmove) {
+		PressedUpOrDown(client)) {
 		didSomething = qtrue;
 		if (!level.movedAtStart[client - level.clients] && (level.siegeStage == SIEGESTAGE_ROUND1 || level.siegeStage == SIEGESTAGE_ROUND2) &&
 			level.siegeRoundStartTime && level.time - level.siegeRoundStartTime < LIVEPUG_CHECK_TIME && client->sess.sessionTeam != TEAM_SPECTATOR) {
@@ -2009,6 +2014,7 @@ void SendPendingPredictableEvents( playerState_t *ps ) {
 		t = G_TempEntity( ps->origin, event );
 		number = t->s.number;
 		BG_PlayerStateToEntityState( ps, &t->s, qtrue );
+		t->s.eFlags &= ~( EF_TALK | EF_TALKHIDDEN ); // everyone gets this entity
 		t->s.number = number;
 		t->s.eType = ET_EVENTS + event;
 		t->s.eFlags |= EF_PLAYER_EVENT;
@@ -5135,6 +5141,7 @@ static void ClientThink_real2( gentity_t *ent ) {
 	}
 
 	Pmove (&pm);
+	client->teamTalk = ( ucmd->buttons & BUTTONS_TEAMTALK ) == BUTTONS_TEAMTALK ? qtrue : qfalse;
 
 	if ( WP_SaberAnimOnGrid( ent ) )
 	{

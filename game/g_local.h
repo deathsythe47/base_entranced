@@ -900,6 +900,7 @@ typedef struct {
 	qboolean	initialSpawn;		// the first spawn should be at a cool location
 	qboolean	predictItemPickup;	// based on cg_predictItems userinfo
 	qboolean	pmoveFixed;			//
+	qboolean	extendedTalk;		// predicts crouching while the chat bubble is up, and uses BUTTONS_TEAMTALK only for team messages
 	char		netname[MAX_NETNAME], netnameClean[MAX_NETNAME];
 	int			netnameTime;				// Last time the name was changed
 	int			maxHealth;			// for handicapping
@@ -1227,6 +1228,8 @@ struct gclient_s {
 	int			lastkilled_client;	// last client that this client killed
 	int			lasthurt_client;	// last client that damaged this client
 	int			lasthurt_mod;		// type of damage the client did
+
+	qboolean	teamTalk;			// the last command that ran had BUTTONS_TEAMTALK, like EF_TALK
 
 	// timers
 	int			respawnTime;		// can respawn when time > this, force after g_forcerespwan
@@ -4507,6 +4510,7 @@ void trap_kd_free(void);
 int trap_kd_insertf(const float *pos, void *data);
 void *trap_kd_nearestf(const float *pos);
 void trap_kd_res_free(void *set);
+void trap_SetTalkHideMask( int clientNum, int mask );
 #endif
 
 #include "g_forcedebug.h"

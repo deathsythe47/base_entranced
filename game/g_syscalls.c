@@ -1636,6 +1636,11 @@ void trap_kd_res_free(void *set) {
 	syscall(G_KD_RESFREE, set);
 }
 
+// only call if sv_talkHide is 1; older engines drop the server on unknown traps
+void trap_SetTalkHideMask( int clientNum, int mask ) {
+	syscall( G_SET_TALK_HIDE_MASK, clientNum, mask );
+}
+
 #endif
 
 #include "namespace_end.h"
