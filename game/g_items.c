@@ -3357,6 +3357,37 @@ int Pickup_Armor( gentity_t *ent, gentity_t *other )
 //======================================================================
 
 /*
+	an item taken before any snapshot had it (a drop landing on somebody, a respawn being camped) was
+	never known to the clients, so they could not tell what its pickup event was about. keep sending
+	it a little longer than the event lasts; ET_INVISIBLE because some clients draw EF_NODRAW weapons.
+*/
+static void HoldTakenItem( gentity_t *ent ) {
+	ent->s.eType = ET_INVISIBLE;
+	ent->s.eFlags |= EF_NODRAW;
+	ent->s.event = 0;	// a respawn event nobody has heard yet stays unheard
+	ent->r.contents = 0;
+	ent->takenHoldTime = level.time + EVENT_VALID_MSEC + 100;
+	trap_LinkEntity( ent );
+}
+
+// returns qfalse if the entity is gone
+qboolean G_EndTakenItemHold( gentity_t *ent ) {
+	ent->takenHoldTime = 0;
+
+	if ( ( ent->flags & FL_DROPPED_ITEM ) || ent->genericValue9 ) {
+		G_FreeEntity( ent );
+		return qfalse;
+	}
+
+	ent->s.eType = ET_ITEM;
+	ent->r.svFlags |= SVF_NOCLIENT;
+	if ( ent->wait == -1 ) {
+		trap_UnlinkEntity( ent );
+	}
+	return qtrue;
+}
+
+/*
 ===============
 RespawnItem
 ===============
@@ -3383,6 +3414,10 @@ void RespawnItem( gentity_t *ent ) {
 	}
 
 	ent->r.contents = CONTENTS_TRIGGER;
+	if ( ent->takenHoldTime ) {
+		ent->takenHoldTime = 0;
+		ent->s.eType = ET_ITEM;
+	}
 	ent->s.eFlags &= ~(EF_NODRAW | EF_ITEMPLACEHOLDER);
 	ent->r.svFlags &= ~SVF_NOCLIENT;
 	trap_LinkEntity (ent);
@@ -3655,6 +3690,10 @@ void Touch_Item (gentity_t *ent, gentity_t *other, trace_t *trace) {
 
 	// wait of -1 will not respawn
 	if ( ent->wait == -1 ) {
+		if ( ent->item->giType != IT_TEAM ) {
+			HoldTakenItem( ent );
+			return;
+		}
 		ent->r.svFlags |= SVF_NOCLIENT;
 		ent->s.eFlags |= EF_NODRAW;
 		ent->r.contents = 0;
@@ -3676,6 +3715,12 @@ void Touch_Item (gentity_t *ent, gentity_t *other, trace_t *trace) {
 	}
 
 	// dropped items will not respawn
+	if ( ( ( ent->flags & FL_DROPPED_ITEM ) || ent->genericValue9 ) && ent->item->giType != IT_TEAM ) {
+		HoldTakenItem( ent );	// freed when the hold ends
+		ent->think = 0;
+		ent->nextthink = 0;
+		return;
+	}
 	if ( ent->flags & FL_DROPPED_ITEM ) {
 		ent->freeAfterEvent = qtrue;
 	}
@@ -3688,19 +3733,16 @@ void Touch_Item (gentity_t *ent, gentity_t *other, trace_t *trace) {
 		ent->s.eFlags |= EF_ITEMPLACEHOLDER;
 		ent->s.eFlags &= ~EF_NODRAW;
 	}
+	else if ( ent->item->giType != IT_TEAM )
+	{
+		HoldTakenItem( ent );
+	}
 	else
 	{
 		ent->s.eFlags |= EF_NODRAW;
 		ent->r.svFlags |= SVF_NOCLIENT;
 	}
 	ent->r.contents = 0;
-
-	if (ent->genericValue9)
-	{ //dropped item, should be removed when picked up
-		ent->think = G_FreeEntity;
-		ent->nextthink = level.time;
-		return;
-	}
 
 	// ZOID
 	// A negative respawn times means to never respawn this item (but don't 
