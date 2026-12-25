@@ -854,8 +854,11 @@ qboolean G_Seamless_Restore( gentity_t *ent ) {
 			RestoreDead( ent, s );
 			return qtrue;
 		}
+		if ( s->bubbleKnown ) {
+			RestoreBubble( ent, s->bubble );
+		}
 		if ( g_gametype.integer == GT_SIEGE ) {
-			// the class of the new map decides everything but the move
+			// the class of the new map decides everything but the move and the spawn protection
 			if ( !( ent->client->ps.fd.forcePowersKnown & ( 1 << FP_LEVITATION ) ) ) {
 				s->levitating = qfalse;
 				if ( s->height > SAFE_HEIGHT || s->velocity[2] > JUMP_VELOCITY ) {
@@ -863,9 +866,6 @@ qboolean G_Seamless_Restore( gentity_t *ent ) {
 				}
 			}
 		} else {
-			if ( s->bubbleKnown ) {
-				RestoreBubble( ent, s->bubble );
-			}
 			if ( s->stats.valid ) {
 				RestoreStats( ent, &s->stats );
 			}
