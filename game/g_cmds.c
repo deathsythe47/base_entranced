@@ -1438,6 +1438,9 @@ void StopFollowing( gentity_t *ent ) {
 	ping = ent->client->ps.ping;
 	VectorCopy(ent->client->ps.origin,origin);
 	VectorCopy(ent->client->ps.viewangles,viewangles);
+	if (ent->client->ps.stats[STAT_HEALTH] <= 0)
+		viewangles[YAW] = ent->client->ps.stats[STAT_DEAD_YAW]; // the view of a dead player faces his killer
+	viewangles[ROLL] = 0;
 
 	// clean spec's playerstate
 	memset(&ent->client->ps,0,sizeof(ent->client->ps));
@@ -1446,7 +1449,7 @@ void StopFollowing( gentity_t *ent ) {
 	ent->client->ps.commandTime = commandTime;
 	ent->client->ps.ping = ping;
 	VectorCopy(origin,ent->client->ps.origin);
-	VectorCopy(viewangles,ent->client->ps.viewangles);
+	SetClientViewAngle(ent, viewangles); // also sets the delta angles, so the view stays where it was
 
 	ent->client->ps.persistant[ PERS_TEAM ] = TEAM_SPECTATOR;	
 	ent->client->sess.sessionTeam = TEAM_SPECTATOR;	
@@ -1458,7 +1461,100 @@ void StopFollowing( gentity_t *ent ) {
 	ent->client->ps.crouchheight = CROUCH_MAXS_2;
 	ent->client->ps.standheight = DEFAULT_MAXS_2;
 
+	ent->client->pers.freeCamTime = ent->client->pers.freeCamJumpTime = 0;
+
 	SiegeGhostUpdate(ent - g_entities, qtrue); // force a ghost update since we changed follow targets
+}
+
+/*
+=================
+Leaving follow mode with jump, for clients that report their camera ("x" in nm_flags)
+
+The free view starts exactly where the client's own view was when jump was pressed. The client answers its jump
+with "freecam <eye x y z> <delta pitch yaw>", which arrives around the same time as the jump itself.
+=================
+*/
+#define FREECAM_WAIT_MS		250		// a jump without a report leaves from the player's eye after this
+#define FREECAM_KEEP_MS		500		// a report without a jump is dropped after this
+#define FREECAM_MAX_DIST	1024
+
+void Cmd_FreeCam_f( gentity_t *ent ) {
+	gclient_t	*cl = ent->client;
+	int			i;
+
+	if ( trap_Argc() != 6 || !cl->pers.freeCam || cl->sess.spectatorState != SPECTATOR_FOLLOW ) {
+		return;
+	}
+	for ( i = 0; i < 5; i++ ) {
+		char	arg[32];
+		float	f;
+
+		trap_Argv( i + 1, arg, sizeof( arg ) );
+		f = atof( arg );
+		if ( !( f > -70000.0f && f < 70000.0f ) ) {
+			return;
+		}
+		if ( i < 3 ) {
+			cl->pers.freeCamEye[i] = f;
+		} else {
+			cl->pers.freeCamDelta[i - 3] = (int)f;
+		}
+	}
+	cl->pers.freeCamTime = level.time;
+}
+
+static qboolean FreeCamUsable( gentity_t *ent ) {
+	static const vec3_t	mins = { -3, -3, -3 }, maxs = { 3, 3, 3 };
+	const gclient_t		*cl = ent->client;
+	trace_t				tr;
+
+	if ( Distance( cl->pers.freeCamEye, cl->ps.origin ) > FREECAM_MAX_DIST ) {
+		return qfalse;
+	}
+	trap_Trace( &tr, cl->pers.freeCamEye, mins, maxs, cl->pers.freeCamEye, ent->s.number, MASK_PLAYERSOLID & ~CONTENTS_BODY );
+	return !tr.startsolid && !tr.allsolid ? qtrue : qfalse;
+}
+
+// every command of a following spectator; jump is whether it asks to leave
+void G_JumpOutOfFollow( gentity_t *ent, qboolean jump ) {
+	gclient_t	*cl = ent->client;
+	qboolean	usable;
+
+	if ( cl->pers.freeCamTime && ( level.time - cl->pers.freeCamTime > FREECAM_KEEP_MS || level.time < cl->pers.freeCamTime ) ) {
+		cl->pers.freeCamTime = 0;
+	}
+	if ( !cl->pers.freeCam ) {
+		if ( jump ) {
+			StopFollowing( ent );
+		}
+		return;
+	}
+	if ( !cl->pers.freeCamJumpTime ) {
+		if ( !jump ) {
+			return;
+		}
+		cl->pers.freeCamJumpTime = level.time;
+	}
+	if ( !cl->pers.freeCamTime && level.time - cl->pers.freeCamJumpTime < FREECAM_WAIT_MS && level.time >= cl->pers.freeCamJumpTime ) {
+		return;
+	}
+
+	usable = cl->pers.freeCamTime && FreeCamUsable( ent ) ? qtrue : qfalse;
+	StopFollowing( ent );
+	if ( usable ) {
+		VectorCopy( cl->pers.freeCamEye, cl->ps.origin );
+		cl->ps.origin[2] -= DEFAULT_VIEWHEIGHT;
+		VectorCopy( cl->ps.origin, ent->s.origin );
+		cl->ps.viewheight = DEFAULT_VIEWHEIGHT;
+		cl->ps.delta_angles[PITCH] = (short)cl->pers.freeCamDelta[0];
+		cl->ps.delta_angles[YAW] = (short)cl->pers.freeCamDelta[1];
+		cl->ps.viewangles[PITCH] = SHORT2ANGLE( (short)( cl->pers.cmd.angles[PITCH] + cl->ps.delta_angles[PITCH] ) );
+		cl->ps.viewangles[YAW] = SHORT2ANGLE( (short)( cl->pers.cmd.angles[YAW] + cl->ps.delta_angles[YAW] ) );
+		VectorCopy( cl->ps.viewangles, ent->s.angles );
+	}
+	cl->ps.pm_type = PM_SPECTATOR;
+	cl->ps.pm_flags |= PMF_JUMP_HELD;
+	cl->ps.commandTime = cl->pers.cmd.serverTime;	// was the followed player's: the difference would be flown at once
 }
 
 #ifdef NEWMOD_SUPPORT
@@ -11563,7 +11659,7 @@ void ClientCommand( int clientNum ) {
 		else if (!Q_stricmp(cmd, "emote"))
 			Cmd_Emote_f(ent);
 #ifdef NEWMOD_SUPPORT
-		else if ( !Q_stricmp( cmd, "multispec" ) ) {
+		else if ( !Q_stricmp( cmd, "multispec" ) || !Q_stricmp( cmd, "freecam" ) ) {
 			return;	// not available now; clients send it from attack buttons, so no message
 		}
 		else if (!Q_stricmp(cmd, "vchat"))
@@ -11741,6 +11837,8 @@ void ClientCommand( int clientNum ) {
 	else if (!Q_stricmp(cmd, "use_anybacta"))
 		Cmd_UseAnyBacta_f(ent);
 #ifdef NEWMOD_SUPPORT
+	else if ( !Q_stricmp( cmd, "freecam" ) )
+		Cmd_FreeCam_f( ent );
 	else if ( !Q_stricmp( cmd, "multispec" ) )
 		G_MultiSpec_Cmd( ent );
 	else if ( Q_stricmp( cmd, "svauth" ) == 0 && ent->client->sess.auth > PENDING && ent->client->sess.auth < AUTHENTICATED )

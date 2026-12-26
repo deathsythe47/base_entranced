@@ -9825,6 +9825,28 @@ void BG_VehicleAdjustBBoxForOrientation( Vehicle_t *veh, vec3_t origin, vec3_t m
 		//FIXME: make it as close as possible?  Or actually prevent the change in m_vOrientation?  Or push away from anything we hit?
 	}
 }
+
+/*
+a spectator put where a chase cam was may be closer to a wall than its box fits: until it does, it moves as a
+small box around the eye, which can neither get stuck there nor leave the map
+*/
+static qboolean PM_SpectatorEyeBox( void ) {
+	trace_t	tr;
+	vec3_t	mins, maxs;
+
+	VectorSet( mins, -15, -15, MINS_Z );
+	VectorSet( maxs, 15, 15, ( pm->ps->pm_flags & PMF_DUCKED ) ? pm->ps->crouchheight : pm->ps->standheight );
+	pm->trace( &tr, pm->ps->origin, mins, maxs, pm->ps->origin, pm->ps->clientNum, pm->tracemask );
+	if ( !tr.startsolid && !tr.allsolid ) {
+		return qfalse;
+	}
+	pm->ps->pm_flags &= ~PMF_DUCKED;
+	pm->ps->viewheight = DEFAULT_VIEWHEIGHT;
+	VectorSet( pm->mins, -3, -3, DEFAULT_VIEWHEIGHT - 3 );
+	VectorSet( pm->maxs, 3, 3, DEFAULT_VIEWHEIGHT + 3 );
+	return qtrue;
+}
+
 /*
 ================
 PmoveSingle
@@ -10400,7 +10422,16 @@ void PmoveSingle (pmove_t *pmove) {
 	}
 
 	if ( pm->ps->pm_type == PM_SPECTATOR ) {
-		PM_CheckDuck ();
+		// not for players waiting to respawn
+		const qboolean freeCam = pm->ps->persistant[PERS_TEAM] == TEAM_SPECTATOR && pm->ps->clientNum < MAX_CLIENTS &&
+			g_entities[pm->ps->clientNum].client && g_entities[pm->ps->clientNum].client->pers.freeCam ? qtrue : qfalse;
+
+		if ( freeCam && ( pm->ps->pm_flags & PMF_JUMP_HELD ) && pm->cmd.upmove > 0 ) {
+			pm->cmd.upmove = 0;		// the jump that left follow mode doesn't also fly up
+		}
+		if ( !freeCam || !PM_SpectatorEyeBox() ) {
+			PM_CheckDuck ();
+		}
 		if (!pm->noSpecMove)
 		{
 			PM_FlyMove ();

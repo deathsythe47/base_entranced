@@ -1474,9 +1474,9 @@ void SpectatorThink( gentity_t *ent, usercmd_t *ucmd ) {
 			Cmd_FollowTarget_f(ent);
 		}
 
-		if (client->sess.spectatorState == SPECTATOR_FOLLOW && (ucmd->upmove > 0))
+		if (client->sess.spectatorState == SPECTATOR_FOLLOW)
 		{ //jump now removes you from follow mode
-			StopFollowing(ent);
+			G_JumpOutOfFollow(ent, ucmd->upmove > 0 ? qtrue : qfalse);
 		}
 	}
 }

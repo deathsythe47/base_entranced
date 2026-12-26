@@ -2320,6 +2320,7 @@ void ClientUserinfoChanged( int clientNum, char *debugMsg ) {
 		client->sess.nmVer[0] = '\0';
 
 	s = Info_ValueForKey(userinfo, "nm_flags");
+	client->pers.freeCam = strchr(s, 'x') ? qtrue : qfalse;
 	client->pers.extendedTalk = strchr(s, 't') && trap_Cvar_VariableIntegerValue("sv_talkHide") == 1 ? qtrue : qfalse; // same condition as "tcr"
 	if (VALIDSTRING(s)) {
 		client->sess.disableShittySaberMoves = 0;
@@ -3429,6 +3430,8 @@ void G_BroadcastServerFeatureList( int clientNum ) {
 	if (g_multiSpec.integer)
 		Q_strcat(featureListConfigString, sizeof(featureListConfigString), "msp ");
 
+	Q_strcat(featureListConfigString, sizeof(featureListConfigString), "fcam "); // the freecam command
+
 	if (g_fixForceTimers.integer)
 		Q_strcat(featureListConfigString, sizeof(featureListConfigString), "fft ");
 
@@ -4536,6 +4539,8 @@ void ClientSpawn(gentity_t *ent, qboolean forceUpdateInfo) {
 	G_ResetTrail(ent);
 
 	// the engine drops userinfo changes that come too fast, but its copy is current
+	client->pers.freeCam = strchr( Info_ValueForKey( userinfo, "nm_flags" ), 'x' ) ? qtrue : qfalse;
+	client->pers.freeCamTime = client->pers.freeCamJumpTime = 0;	// a follow can also end here
 	client->pers.extendedTalk = strchr( Info_ValueForKey( userinfo, "nm_flags" ), 't' ) && trap_Cvar_VariableIntegerValue( "sv_talkHide" ) == 1 ? qtrue : qfalse;
 	saved = client->pers;
 	savedSess = client->sess;
