@@ -2153,11 +2153,25 @@ qboolean TryHeal(gentity_t *ent, gentity_t *target)
 		}
 	}
 
+	// a func_breakable can name the class type that heals it instead of a healingclass
+	int healType = 0;
+	if (target->s.eType == ET_MOVER)
+		healType = ent->client->sess.sessionTeam == TEAM_RED ? target->idealClassType : target->idealClassTypeTeam2;
+
 	if (g_gametype.integer == GT_SIEGE && ent->client->siegeClass != -1 &&
-		target && target->inuse && target->maxHealth && VALIDSTRING(target->healingclass) &&
+		target && target->inuse && target->maxHealth && (healType || VALIDSTRING(target->healingclass)) &&
 		target->health > 0 && target->health < max)
 	{ //it's not dead yet...
 		siegeClass_t *scl = &bgSiegeClasses[ent->client->siegeClass];
+		if (healType)
+		{
+			if ((target->healingteam && ent->client->sess.sessionTeam != target->healingteam) || scl->playerClass + 10 != healType)
+			{
+				return qfalse;
+			}
+			HealSomething(ent, target, target->healsteps > 1 ? max : target->maxHealth);
+			return qtrue;
+		}
 		if (ent->client->sess.sessionTeam == TEAM_RED && g_redTeam.string[0] && Q_stricmp(g_redTeam.string, "none"))
 		{
 			//get generic type of class we are currently(tech, assault, whatever) and return if the healingclass does not match
@@ -2486,6 +2500,8 @@ qboolean G_UseRuns(qboolean generic)
 	return generic || TICKFIX(Stations) ? qtrue : qfalse;
 }
 
+extern void multi_trigger( gentity_t *ent, gentity_t *activator );
+
 /*
 generic is set on a use key tick (one-shot uses fire); without it only the continuous uses run
 (dispensers, passive heal, repair, converters), which carry their own gates
@@ -2805,6 +2821,17 @@ tryJetPack:
 		vec3_t angles = { 0, -45, 0 };
 		TeleportPlayer(ent, teleportToOrigin, angles);
 		return;
+	}
+
+	// toy kitchen retreat teleport: the map's triggers are at the pantry doorways, but the panels are on the back walls
+	if (g_gametype.integer == GT_SIEGE && level.siegeMap == SIEGEMAP_TOY && level.toyVersion >= 3 &&
+		ent->health > 0 && ent->client->sess.sessionTeam == TEAM_BLUE &&
+		(VectorInsideBox(ent->client->ps.origin, 1640, 2008, 448, 1752, 2416, 608, 0.0f) || VectorInsideBox(ent->client->ps.origin, 2104, -432, 448, 2232, 40, 608, 0.0f))) {
+		gentity_t *trigger = G_Find(NULL, FOFS(targetname), "retreat3_use");
+		if (trigger && !(trigger->flags & FL_INACTIVE)) {
+			multi_trigger(trigger, ent);
+			return;
+		}
 	}
 
 	if (TryTossHealthPack(ent, qfalse))

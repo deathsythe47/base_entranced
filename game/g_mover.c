@@ -3305,6 +3305,23 @@ void funcBBrushTouch(gentity_t *ent, gentity_t *other, trace_t *trace)
 	G_Damage(ent, NULL, NULL, NULL, ent->r.currentOrigin, 999, DAMAGE_NO_ARMOR, MOD_FALLING);
 }
 
+// a class type key ("t" for tech etc.) as a CLASSTYPE_, 0 if there is none
+static int ClassTypeFromKey(const char *key) {
+	char *s = NULL;
+
+	if (!G_SpawnString(key, "", &s) || !VALIDSTRING(s))
+		return 0;
+	switch (tolower(*s)) {
+	case 'a': return CLASSTYPE_ASSAULT;
+	case 'h': return CLASSTYPE_HW;
+	case 'd': return CLASSTYPE_DEMO;
+	case 's': return CLASSTYPE_SCOUT;
+	case 't': return CLASSTYPE_TECH;
+	case 'j': return CLASSTYPE_JEDI;
+	}
+	return 0;
+}
+
 /*QUAKED func_breakable (0 .8 .5) ? INVINCIBLE IMPACT CRUSHER THIN SABERONLY HEAVY_WEAP USE_NOT_BREAK PLAYER_USE NO_EXPLOSION
 INVINCIBLE - can only be broken by being used
 IMPACT - does damage on impact
@@ -3379,6 +3396,10 @@ void SP_func_breakable(gentity_t *self)
 
 	trap_Cvar_Register(&mapname, "mapname", "", CVAR_SERVERINFO | CVAR_ROM);
 
+	// who can heal it, by class type instead of healingclass
+	self->idealClassType = ClassTypeFromKey("idealclasstype");
+	self->idealClassTypeTeam2 = ClassTypeFromKey("idealclasstypeteam2");
+
 	//it's hackkkkkkin time
 	if (level.siegeMap == SIEGEMAP_HOTH && !Q_stricmp(self->healingclass, "Rebel Tech")) {
 		self->healingteam = 2;
@@ -3392,6 +3413,10 @@ void SP_func_breakable(gentity_t *self)
 	else if (level.siegeMap == SIEGEMAP_CARGO && VALIDSTRING(self->healingclass)) {
 		self->healingclass = NULL;
 		self->healingrate = 0;
+	}
+	else if (level.siegeMap == SIEGEMAP_TOY && level.toyVersion >= 3 && !Q_stricmp(self->healingclass, "Toy Story D Tech")) {
+		// v3 and v4 still name v2's class
+		self->idealClassTypeTeam2 = CLASSTYPE_TECH;
 	}
 
 	if (level.siegeMap == SIEGEMAP_NAR && !Q_stricmpn(self->target, "lastobj_lockdoor", 16)) {
