@@ -98,6 +98,7 @@ int adjustRespawnTime(float preRespawnTime, int itemType, int itemTag)
 
 #define SHIELD_SIEGE_HEALTH			2000
 #define SHIELD_SIEGE_HEALTH_DEC		(SHIELD_SIEGE_HEALTH/25)	// still 25 seconds.
+#define SHIELD_TOY_HEALTH			500		// siege_toy's offense tech; it doesn't decay
 
 static qhandle_t	shieldLoopSound=0;
 static qhandle_t	shieldAttachSound=0;
@@ -140,6 +141,11 @@ void ShieldRemove(gentity_t *self)
 }
 
 
+// whether the shield loses health by itself; one that doesn't lasts until it is destroyed or its owner places another
+static qboolean ShieldDecays(const gentity_t *self) {
+	return !self->shieldType && !(g_gametype.integer == GT_SIEGE && level.siegeMap == SIEGEMAP_TOY) ? qtrue : qfalse;
+}
+
 // Count down the health of the shield.
 void ShieldThink(gentity_t *self)
 {
@@ -153,7 +159,7 @@ void ShieldThink(gentity_t *self)
 	}
 	self->s.trickedentindex = 0;
 
-	if (!self->shieldType) {
+	if (ShieldDecays(self)) {
 		if (g_gametype.integer == GT_SIEGE)
 		{
 			self->health -= SHIELD_SIEGE_HEALTH_DEC;
@@ -255,7 +261,7 @@ void ShieldGoSolid(gentity_t *self)
 	trace_t		tr;
 
 	// see if we're valid
-	if (!self->shieldType)
+	if (ShieldDecays(self))
 		self->health--;
 	if (self->health <= 0)
 	{
@@ -405,28 +411,6 @@ static int MaxShields(gentity_t *ent) {
 	return bgSiegeClasses[ent->client->siegeClass].maxShields;
 }
 
-// siege_toy v3: a shield in front of the master bath's wall at the step stool may not cover both of its doors (the tunnel's,
-// y 5152..5216, and the duct's, y 5414..5478; genmap TDY, doors26 _SY), or defense from the tunnel reaches no ladder.
-// between the doors it shrinks to the gap; past one door its far end stops short of the other
-static void ToyStation2Shield(const gentity_t *ent, qboolean xaxis, int *posWidth, int *negWidth) {
-	const float x = ent->r.currentOrigin[0], y = ent->r.currentOrigin[1], z = ent->r.currentOrigin[2];
-	const float d1 = 5232, d2 = 5398; // the main door's far side and the duct door's near side, 16 units of margin each
-	if (level.siegeMap != SIEGEMAP_TOY || level.toyVersion != 3 || xaxis || x < 3344 || x > 3400 || z < 780 || z > 900)
-		return;
-	if (y - *negWidth >= 5216 || y + *posWidth <= 5414) // reaches into at most one door
-		return;
-	if (y >= d1 && y <= d2) {
-		*negWidth = (int)(y - d1);
-		*posWidth = (int)(d2 - y);
-	}
-	else if (y < d1)
-		*posWidth = (int)(d2 - y);
-	else
-		*negWidth = (int)(y - d1);
-	if (*posWidth < 0) *posWidth = 0;
-	if (*negWidth < 0) *negWidth = 0;
-}
-
 // After a short delay (g_shieldPlaceDelay), create the shield by expanding in all directions.
 void CreateShield(gentity_t *ent)
 {
@@ -448,7 +432,7 @@ void CreateShield(gentity_t *ent)
 	qboolean	xaxis;
 	int			paramData = 0;
 
-	if (ent->shieldType && !MaxShields(ent->parent)) {
+	if (!ShieldDecays(ent) && !MaxShields(ent->parent)) {
 		// remove old shields
 		for (int i = level.maxclients; i < MAX_GENTITIES; i++) {
 			gentity_t *oldShield = &g_entities[i];
@@ -494,7 +478,6 @@ void CreateShield(gentity_t *ent)
 	// negative trace
 	trap_Trace(&tr, start, 0, 0, negTraceEnd, ent->s.number, MASK_SHOT & ~CONTENTS_BODY);
 	negWidth = maxHalfWidth * tr.fraction;
-	ToyStation2Shield(ent, xaxis, &posWidth, &negWidth);
 
 	// kef -- monkey with dimensions and place origin in center
 	halfWidth = (posWidth + negWidth) >> 1;
@@ -565,6 +548,8 @@ void CreateShield(gentity_t *ent)
 	{
 		if (ent->shieldType)
 			ent->health = ceil((float)(300 * 1));
+		else if (level.siegeMap == SIEGEMAP_TOY)
+			ent->health = SHIELD_TOY_HEALTH;
 		else
 			ent->health = ceil((float)(SHIELD_SIEGE_HEALTH * 1));
 	}
@@ -917,7 +902,43 @@ static const struct { int len; const char *fx, *sweep; } toyFlameFx[] = {
 #define TOY_FLAME_LOOP		"sound/siege_toy/sentry_spray.wav"	// a loop cut from boba's flamethrower; no word Newmod's cg_ambientSounds 0 mutes
 #define TOY_AIM_SAMPLES		128		// the aim looks 600 ms back: enough up to sv_fps 200
 
-// the longest stream that stops at the first wall in front of the barrel
+// how far along the line the first shield that is up is, 1 if none. the flame's traces leave out CONTENTS_BODY to go through
+// players, and the engine traces every box entity as that, shields too
+static float ToyFlameShieldFrac(const vec3_t start, const vec3_t end) {
+	int list[MAX_GENTITIES];
+	vec3_t mins, maxs;
+	float best = 1.0f;
+	for (int k = 0; k < 3; k++) {
+		mins[k] = start[k] < end[k] ? start[k] : end[k];
+		maxs[k] = start[k] < end[k] ? end[k] : start[k];
+	}
+	int n = trap_EntitiesInBox(mins, maxs, list, MAX_GENTITIES);
+	for (int i = 0; i < n; i++) {
+		gentity_t *shield = &g_entities[list[i]];
+		if (!shield->inuse || shield->touch != ShieldTouch || !(shield->r.contents & CONTENTS_SOLID))
+			continue;
+		float enter = 0, leave = 1;
+		for (int k = 0; k < 3 && enter <= leave; k++) {
+			float lo = shield->r.currentOrigin[k] + shield->r.mins[k] - start[k], hi = shield->r.currentOrigin[k] + shield->r.maxs[k] - start[k];
+			float d = end[k] - start[k];
+			if (fabs(d) < 0.001f) {
+				if (lo > 0 || hi < 0)
+					leave = -1;
+				continue;
+			}
+			float t1 = d > 0 ? lo / d : hi / d, t2 = d > 0 ? hi / d : lo / d;
+			if (t1 > enter)
+				enter = t1;
+			if (t2 < leave)
+				leave = t2;
+		}
+		if (enter <= leave && enter < best)
+			best = enter;
+	}
+	return best;
+}
+
+// the longest stream that stops at the first wall or shield in front of the barrel
 static int ToyFlamePick(const vec3_t muzzle, const vec3_t dir, int ignore, float *clear) {
 	vec3_t end;
 	trace_t tr;
@@ -925,7 +946,8 @@ static int ToyFlamePick(const vec3_t muzzle, const vec3_t dir, int ignore, float
 	int first = TOY_FLAME_FX_FIRST;
 	VectorMA(muzzle, toyFlameFx[first].len, dir, end);
 	trap_Trace(&tr, muzzle, NULL, NULL, end, ignore, MASK_SOLID);
-	*clear = tr.fraction * toyFlameFx[first].len;
+	float shield = ToyFlameShieldFrac(muzzle, end);
+	*clear = (shield < tr.fraction ? shield : tr.fraction) * toyFlameFx[first].len;
 	for (i = first; i < TOY_FLAME_FX_COUNT - 1 && toyFlameFx[i].len > *clear + 24; i++)
 		;
 	return i;
@@ -948,6 +970,16 @@ static qboolean ToyFlameInReach(gentity_t *sentry, gentity_t *t) {
 	VectorCopy(t->client->ps.origin, org);
 	org[2] += 8;
 	return Distance(pivot, org) <= TOY_FLAME_REACH + 16 ? qtrue : qfalse; // the muzzle is 16 out from the pivot
+}
+
+// is a shield between the barrel's pivot and t
+static qboolean ToyFlameShielded(gentity_t *sentry, gentity_t *t) {
+	vec3_t pivot, org;
+	VectorCopy(sentry->r.currentOrigin, pivot);
+	pivot[2] += 24;
+	VectorCopy(t->client->ps.origin, org);
+	org[2] += 8;
+	return ToyFlameShieldFrac(pivot, org) < 1.0f ? qtrue : qfalse;
 }
 
 // each client's recent positions, for the flame sentry's late aim
@@ -1053,7 +1085,7 @@ static qboolean pas_find_enemies( gentity_t *self )
 		{ 
 			continue;
 		}
-		if ( ToyFlameSentry( self ) && ( !ToyFlameTarget( self, target ) || !ToyFlameInReach( self, target ) ) )
+		if ( ToyFlameSentry( self ) && ( !ToyFlameTarget( self, target ) || !ToyFlameInReach( self, target ) || ToyFlameShielded( self, target ) ) )
 		{
 			continue;
 		}
@@ -1183,7 +1215,7 @@ void pas_adjust_enemy( gentity_t *ent )
 		}
 	}
 
-	if ( keep && ToyFlameSentry( ent ) && ( !ToyFlameTarget( ent, ent->enemy ) || !ToyFlameInReach( ent, ent->enemy ) ) )
+	if ( keep && ToyFlameSentry( ent ) && ( !ToyFlameTarget( ent, ent->enemy ) || !ToyFlameInReach( ent, ent->enemy ) || ToyFlameShielded( ent, ent->enemy ) ) )
 	{ // a flame sentry forgets anyone its flame can't reach
 		keep = qfalse;
 	}
@@ -1252,7 +1284,7 @@ static void ToyFlameMuzzle(gentity_t *ent, vec3_t muzzle, vec3_t dir) {
 	VectorMA(muzzle, 16, dir, muzzle);
 }
 
-// is t in the flame: in reach, near the barrel's aim, nothing solid between
+// is t in the flame: in reach, near the barrel's aim, nothing solid and no shield between
 static qboolean ToyFlameReaches(gentity_t *ent, gentity_t *t, const vec3_t muzzle, const vec3_t dir, vec3_t hitDir) {
 	vec3_t org;
 	trace_t tr;
@@ -1266,7 +1298,7 @@ static qboolean ToyFlameReaches(gentity_t *ent, gentity_t *t, const vec3_t muzzl
 	if (dist > TOY_FLAME_REACH + 16 || (dist > 32 && DotProduct(hitDir, dir) < TOY_FLAME_CONE)) // right against it, the flame gets him anyway
 		return qfalse;
 	trap_Trace(&tr, pivot, NULL, NULL, org, ent->s.number, CONTENTS_SOLID | CONTENTS_TERRAIN);
-	return tr.fraction == 1.0f && !tr.startsolid ? qtrue : qfalse;
+	return tr.fraction == 1.0f && !tr.startsolid && !ToyFlameShielded(ent, t) ? qtrue : qfalse;
 }
 
 // damage owed by time, paid in whole points
@@ -1292,8 +1324,11 @@ static void ToyFlameThink(gentity_t *ent, int dt) {
 		ent->s.bolt2 = ENTITYNUM_NONE;
 	}
 	ToyFlameMuzzle(ent, muzzle, dir);
-	// no wind-up: flame as soon as it believes its enemy is near the aim
-	if (ent->enemy && ToyFlameInReach(ent, ent->enemy)) {
+	// its first enemy ever: the stock sentry's wind-up, set along with the startup sound
+	if (ent->enemy && !ent->toyFlameReady)
+		ent->toyFlameReady = ent->attackDebounceTime;
+	// after that, flame as soon as it believes its enemy is near the aim
+	if (ent->enemy && level.time >= ent->toyFlameReady && ToyFlameInReach(ent, ent->enemy) && !ToyFlameShielded(ent, ent->enemy)) {
 		vec3_t toEnemy, pivot;
 		ToyAimPoint(ent->enemy, toEnemy);
 		VectorCopy(ent->r.currentOrigin, pivot);
@@ -1534,8 +1569,12 @@ void G_ToyBurnFrame(void) {
 		}
 		for (int i = MAX_CLIENTS; i < level.num_entities; i++) { // its think's dt (damage, ammo) leaves the pause out
 			gentity_t *ent = &g_entities[i];
-			if (ent->inuse && ent->toyFlame && ent->tickLastThink > 0)
+			if (!ent->inuse || !ent->toyFlame)
+				continue;
+			if (ent->tickLastThink > 0)
 				ent->tickLastThink += d;
+			if (ent->toyFlameReady)
+				ent->toyFlameReady += d;
 		}
 		return;
 	}

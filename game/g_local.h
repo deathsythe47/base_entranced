@@ -457,6 +457,7 @@ struct gentity_s {
 	qboolean	isExplosiveSentry;
 	qboolean	toyFlame; // a sentry placed by a flamesentry class: a flamethrower
 	int			toyFlameAim; // its helper entity the client's turret head turns toward (0 none)
+	int			toyFlameReady; // when the wind-up on its first enemy ends (0 none yet)
 	qboolean	toyFlameFiring; // its last think flamed
 	float		toyFlameFxAng[2]; // pitch and yaw of its last stream effect
 	int			toyFlameFxTime; // when it played
@@ -2364,7 +2365,7 @@ typedef struct {
 //
 #define TURRET_LIFETIME 60000
 #define SENTRY_HP	(50)
-#define TOY_FLAME_SENTRY_HP	(25) // a flame sentry (class key flamesentry)
+#define TOY_FLAME_SENTRY_HP	(5) // a flame sentry (class key flamesentry): as a placed mine
 void ItemUse_Binoculars(gentity_t *ent);
 void ItemUse_Shield(gentity_t *ent);
 void ItemUse_Sentry(gentity_t *ent);
