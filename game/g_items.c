@@ -404,9 +404,10 @@ void G_SpawnInShield(gentity_t *ent) {
 	}
 }
 
-// how many shields this player's class can have out at once ("maxshields"), 0 = no limit and one per life
+// siege_toy: how many shields this player's class can have out at once ("maxshields"), 0 = no limit and one per life.
+// other maps' released class files have the key too, and there it must do nothing
 static int MaxShields(gentity_t *ent) {
-	if (g_gametype.integer != GT_SIEGE || !ent || !ent->client || ent - g_entities >= MAX_CLIENTS || ent->client->siegeClass == -1)
+	if (level.siegeMap != SIEGEMAP_TOY || g_gametype.integer != GT_SIEGE || !ent || !ent->client || ent - g_entities >= MAX_CLIENTS || ent->client->siegeClass == -1)
 		return 0;
 	return bgSiegeClasses[ent->client->siegeClass].maxShields;
 }
