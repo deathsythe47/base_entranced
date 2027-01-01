@@ -7014,8 +7014,8 @@ void CheckSpecInfo(void) {
 	/*
 		fire on the team overlay's tick. CheckTeamStatus runs just before this in G_RunFrame, on the
 		same rate cvar; sending in the frame it sent means a teammate's vitals (overlay) and the rest
-		(here) are built from the same game state and share a snapshot. When the overlay is not
-		ticking at all (a pause), fall back to our own clock.
+		(here) are built from the same game state and share a snapshot. If the overlay is not
+		ticking, fall back to our own clock.
 	*/
 	static int lastUpdate = 0;
 	int updateRate = Com_Clampi(1, 1000, g_teamOverlayUpdateRate.integer);

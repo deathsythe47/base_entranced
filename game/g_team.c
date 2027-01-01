@@ -1653,10 +1653,7 @@ void CheckTeamStatus(void) {
 	int i;
 	gentity_t *ent;
 
-    //OSP: pause
-    if ( level.pause.state != PAUSE_NONE )
-            return;
-
+	// also sent during a pause, for people who reconnect or join in the middle of it
 	if (level.intermissiontime)
 		return; // don't spam teamoverlay updates during intermission
 
